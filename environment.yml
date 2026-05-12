@@ -1,0 +1,40 @@
+name: semantic-mesh
+channels:
+  - pytorch
+  - nvidia
+  - pytorch3d
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - pytorch=2.3.1
+  - torchvision=0.18.1
+  - pytorch-cuda=12.1
+  - pytorch3d=0.7.8
+  - numpy
+  - scipy
+  - scikit-learn
+  - pillow
+  - matplotlib
+  - tqdm
+  - joblib
+  - pip:
+      - open3d
+      - trimesh
+      - opencv-python
+      - plyfile
+      - natsort
+      - einops
+      - safetensors
+      - huggingface_hub
+      - timm
+      - gradio
+      - onnxruntime
+      - maskclip_onnx
+      - tensorboard
+      - pycocotools
+      - gdown
+      - supervision
+      - addict
+      - yapf

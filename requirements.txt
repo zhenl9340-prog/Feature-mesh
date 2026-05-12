@@ -1,0 +1,28 @@
+# Install PyTorch, torchvision, CUDA runtime, and PyTorch3D through
+# environment.yml or a wheel matching your CUDA/PyTorch version.
+numpy
+Pillow
+huggingface_hub
+einops
+safetensors
+opencv-python
+tqdm
+plyfile
+open3d
+trimesh
+scikit-image
+scikit-learn
+scipy
+joblib
+natsort
+matplotlib
+gradio
+onnxruntime
+maskclip_onnx
+timm
+tensorboard
+pycocotools
+gdown
+supervision
+addict
+yapf
