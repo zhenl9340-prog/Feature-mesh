@@ -326,11 +326,18 @@ class UnboundedTSDFFuser:
             final_trimesh.visual.vertex_colors = color_vis.astype(np.uint8)
             
         elif self.mode == 'feature':
-            # Feature 模式：C=512 等。通常无法直接看。
-            # 这里简单地用 PCA 降维到 3 维或者直接置灰，防止保存报错。
-            # 为了简单，这里暂不赋值 visual color，或者赋纯白。
-            # 用户主要依赖保存的 .npy 文件。
-            print("[Visual] High-dim features detected. Mesh will be white in viewer.")
+            if attributes_np.shape[1] == 3:
+                print("[Visual] Using 3D feature attributes as vertex colors.")
+                color_vis = attributes_np.astype(np.float32).copy()
+                for ch in range(3):
+                    lo, hi = np.percentile(color_vis[:, ch], [1.0, 99.0])
+                    color_vis[:, ch] = (color_vis[:, ch] - lo) / (hi - lo + 1e-6)
+                color_vis = np.clip(color_vis, 0.0, 1.0)
+                final_trimesh.visual.vertex_colors = (color_vis * 255).astype(np.uint8)
+            else:
+                # Feature 模式：C=512 等。通常无法直接看。
+                # 用户主要依赖保存的 .npy 文件。
+                print("[Visual] High-dim features detected. Mesh will be white in viewer.")
 
 
         return attributes_np, final_trimesh
@@ -365,7 +372,7 @@ def load_train_stems(data_root):
     print(f"[TrainList] Loaded {len(train_stems)} training frame stems from {train_list_path}")
     return train_stems
 
-def load_dataset(data_root, downsample=1.0, device='cuda', mode='rgb', n_components=None):
+def load_dataset(data_root, downsample=1.0, device='cuda', mode='rgb', n_components=None, feature_dir=None):
     """
     加载数据并转换为 UnboundedTSDFFuser 需要的格式
 
@@ -380,7 +387,10 @@ def load_dataset(data_root, downsample=1.0, device='cuda', mode='rgb', n_compone
     train_stems = load_train_stems(data_root)
 
     rgb_dir = os.path.join(data_root, 'vggt_results/rgb')
-    feature_dir = os.path.join(data_root, f'clip/dense_features_dim{n_components}') if n_components is not None else None
+    if feature_dir is not None and not os.path.isabs(feature_dir):
+        feature_dir = os.path.join(data_root, feature_dir)
+    elif feature_dir is None and n_components is not None:
+        feature_dir = os.path.join(data_root, f'clip/dense_features_dim{n_components}')
     # feature_dir = os.path.join(data_root, f'clip/dense_features_auto_dim3')
     mask_dir = os.path.join(data_root, 'sam/object_mask_onehot')
 
@@ -391,6 +401,7 @@ def load_dataset(data_root, downsample=1.0, device='cuda', mode='rgb', n_compone
     if mode == 'feature':
         if not os.path.exists(feature_dir):
             raise FileNotFoundError(f"Feature dir not found: {feature_dir}")
+        print(f"[Feature] Loading dense feature maps from: {feature_dir}")
         target_files = natsorted(glob.glob(os.path.join(feature_dir, '*.npy')))
     elif mode == 'mask':
         if not os.path.exists(mask_dir):
@@ -576,6 +587,13 @@ def main():
                         help="Fusion mode: 'rgb' for color, 'feature' for CLIP/DINO, 'mask' for one-hot segmentation")
     parser.add_argument('--n_components', type=int, default=None,
                         help="Number of PCA components (required only when --mode=feature)")
+    parser.add_argument('--feature_dir', type=str, default=None,
+                        help="Dense feature directory for --mode=feature. "
+                             "Can be absolute or relative to dataset_path. "
+                             "Default: clip/dense_features_dim{n_components}")
+    parser.add_argument('--feature_name', type=str, default=None,
+                        help="Optional name used in output files for feature mode, e.g. llava. "
+                             "Default keeps existing output names.")
     args = parser.parse_args()
 
     if args.mode == 'feature' and args.n_components is None:
@@ -588,7 +606,12 @@ def main():
     N_COMPONENTS = args.n_components
 
     depth_maps, data_maps, w2c_list, intrinsics = load_dataset(
-        data_root, downsample=1.0, device=device, mode=mode, n_components = N_COMPONENTS
+        data_root,
+        downsample=1.0,
+        device=device,
+        mode=mode,
+        n_components=N_COMPONENTS,
+        feature_dir=args.feature_dir,
         )
     print(f"Loaded {len(data_maps)} frames. Attribute shape: {data_maps[0].shape}")
 
@@ -622,8 +645,12 @@ def main():
         os.makedirs(output_dir, exist_ok=True)
 
     if mode == 'feature':
-        npy_name = f"fused_{mode}_attributes_dim{N_COMPONENTS}.npy"
-        ply_name = f"fused_mesh_{mode}_dim{N_COMPONENTS}.ply"
+        if args.feature_name:
+            npy_name = f"fused_{args.feature_name}_{mode}_attributes_dim{N_COMPONENTS}.npy"
+            ply_name = f"fused_mesh_{args.feature_name}_{mode}_dim{N_COMPONENTS}.ply"
+        else:
+            npy_name = f"fused_{mode}_attributes_dim{N_COMPONENTS}.npy"
+            ply_name = f"fused_mesh_{mode}_dim{N_COMPONENTS}.ply"
 
         # npy_name = f"fused_{mode}_attributes_auto_dim3.npy"
         # ply_name = f"fused_mesh_{mode}_auto_dim3.ply"

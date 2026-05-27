@@ -28,6 +28,8 @@ dependencies:
       - einops
       - safetensors
       - huggingface_hub
+      - transformers
+      - accelerate
       - timm
       - gradio
       - onnxruntime

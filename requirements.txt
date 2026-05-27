@@ -3,6 +3,8 @@
 numpy
 Pillow
 huggingface_hub
+transformers
+accelerate
 einops
 safetensors
 opencv-python
