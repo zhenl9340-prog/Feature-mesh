@@ -740,11 +740,28 @@ def main():
         ),
     )
     parser.add_argument("--save_feature_blocks", default="")
+    parser.add_argument(
+        "--batch_scenes_json",
+        default="",
+        help=(
+            "Path to a JSON file listing scenes to process in batch. Each entry is a "
+            "dict with keys: scene_id, mesh_feature_path, mesh_feature_norm_path, "
+            "pca_model_path, output_dir. The LLaVA model is loaded once and reused."
+        ),
+    )
     args = parser.parse_args()
+
+    if args.batch_scenes_json:
+        run_batch_scenes(args)
+        return
 
     if not args.question and not args.question_json:
         parser.error("Provide either --question or --question_json.")
 
+    run_single_scene(args)
+
+
+def run_single_scene(args):
     args.backend_resolved = resolve_backend(args)
     print(f"[backend] Using {args.backend_resolved}")
     if args.backend_resolved == "hf":
@@ -771,6 +788,54 @@ def main():
         run_question_json(args, tokenizer, model, model_name, feature_blocks)
     else:
         run_single_question(args, tokenizer, model, model_name, feature_blocks)
+
+
+def run_batch_scenes(args):
+    import copy as _copy
+
+    scenes = json.loads(Path(args.batch_scenes_json).expanduser().read_text())
+    print(f"[batch] {len(scenes)} scenes to process")
+
+    args.backend_resolved = resolve_backend(args)
+    print(f"[backend] Using {args.backend_resolved}")
+    if args.backend_resolved == "hf":
+        tokenizer, model, model_name, context_len = init_hf_llava(args)
+    else:
+        tokenizer, model, model_name, context_len = init_llava(args)
+    hidden_size = get_hidden_size(model)
+    print(f"[llava] context_len={context_len}, hidden_size={hidden_size}")
+
+    for idx, scene_cfg in enumerate(scenes):
+        scene_id = scene_cfg["scene_id"]
+        print(f"\n[batch {idx+1}/{len(scenes)}] {scene_id}")
+
+        scene_args = _copy.copy(args)
+        scene_args.mesh_feature_path = scene_cfg["mesh_feature_path"]
+        scene_args.mesh_feature_norm_path = scene_cfg.get("mesh_feature_norm_path", "")
+        scene_args.pca_model_path = scene_cfg.get("pca_model_path", args.pca_model_path)
+        scene_args.scene_id = scene_id
+        scene_args.output_dir = scene_cfg.get("output_dir", args.output_dir)
+
+        try:
+            if scene_args.pca_model_path and not scene_args.disable_stream_decode_topk:
+                feature_blocks = stream_decode_mesh_features_to_pseudo_patches(scene_args)
+            else:
+                features = load_mesh_features(scene_args)
+                feature_blocks = mesh_features_to_pseudo_patches(features, scene_args)
+
+            feature_blocks = project_feature_blocks_if_needed(
+                model, feature_blocks, hidden_size, scene_args
+            )
+
+            run_question_json(scene_args, tokenizer, model, model_name, feature_blocks)
+            print(f"[batch {idx+1}/{len(scenes)}] {scene_id} done")
+        except Exception as e:
+            print(f"[batch {idx+1}/{len(scenes)}] {scene_id} FAILED: {e}")
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    print(f"\n[batch] All {len(scenes)} scenes processed")
 
 
 if __name__ == "__main__":
