@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # ========== 添加项目根目录到 PYTHONPATH ==========
-export PYTHONPATH="${PYTHONPATH}:$(cd "$(dirname "$0")" && pwd)"
-
-PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export PYTHONPATH="${PYTHONPATH}:${PROJECT_ROOT}"
+cd "$PROJECT_ROOT"
 
 # BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/lerf_ovs}"
 # DATASET_NAMES=("figurines" "ramen" "teatime" "waldo_kitchen")
@@ -150,25 +150,25 @@ for folder_name in "${DATASET_NAMES[@]}"; do
     # ============ [6/6] Smooth Mesh Feature ============
     smooth_cfg="${SMOOTH_PARAMS[$folder_name]}"
     start_smooth=$(get_now)
-    # if [ "$smooth_cfg" = "skip" ] || [ -z "$smooth_cfg" ]; then
-    #     echo "[6/6] Skipping smooth for $folder_name"
-    #     SMOOTH_TIMES[$folder_name]="0.000"
-    # else
-    #     IFS=',' read -r s_lam s_iter s_sigma <<< "$smooth_cfg"
-    #     echo "[6/6] Smoothing mesh features (lam=$s_lam, iterations=$s_iter, sigma=$s_sigma)..."
-        
-    #     python clip_lifting/smooth_mesh_feature.py \
-    #         --dataset_path "$dataset_path" \
-    #         --n_components "$n_components" \
-    #         --mode bilateral \
-    #         --lam "$s_lam" \
-    #         --iterations "$s_iter" \
-    #         --sigma "$s_sigma" \
-    #         --suffix  "_uniform"
-    # fi
-        end_smooth=$(get_now)
-        dur_smooth=$(calc_duration "$start_smooth" "$end_smooth")
-        SMOOTH_TIMES[$folder_name]=$dur_smooth
+    if [ "$smooth_cfg" = "skip" ] || [ -z "$smooth_cfg" ]; then
+        echo "[6/6] Skipping smooth for $folder_name"
+        SMOOTH_TIMES[$folder_name]="0.000"
+    else
+        IFS=',' read -r s_lam s_iter s_sigma <<< "$smooth_cfg"
+        echo "[6/6] Smoothing mesh features (lam=$s_lam, iterations=$s_iter, sigma=$s_sigma)..."
+
+        python clip_lifting/smooth_mesh_feature.py \
+            --dataset_path "$dataset_path" \
+            --n_components "$n_components" \
+            --mode bilateral \
+            --lam "$s_lam" \
+            --iterations "$s_iter" \
+            --sigma "$s_sigma" \
+            --suffix  "_uniform"
+    fi
+    end_smooth=$(get_now)
+    dur_smooth=$(calc_duration "$start_smooth" "$end_smooth")
+    SMOOTH_TIMES[$folder_name]=$dur_smooth
     
 
     echo "✅ Finished $folder_name steps 3-6"

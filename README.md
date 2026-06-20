@@ -1,51 +1,86 @@
-# Semantic Mesh Reconstruction for Open-Vocabulary 3D Segmentation within One Minute
+# Semantic Mesh Reconstruction
 
-This repository contains the implementation for **Semantic Mesh Reconstruction for Open-Vocabulary 3D Segmentation within One Minute**. The project reconstructs an explicit 3D mesh whose vertices carry semantic attributes, enabling open-vocabulary 3D segmentation without per-scene optimization.
+This project lifts 2D foundation models (CLIP, SAM, LLaVA) to 3D through TSDF fusion, reconstructing explicit 3D meshes with semantic, segmentation, or VQA attributes on vertices.
 
-The codebase is organized around two pipelines:
+Three pipelines are provided:
 
-- **CLIP lifting**: reconstructs a semantic mesh with vertex-wise CLIP language features for open-vocabulary text querying.
-- **SAM lifting**: reconstructs a mesh with vertex-wise instance/object mask attributes using SAM and DEVA.
-
-The implementation builds on VGGT for fast feed-forward geometry, TSDF fusion for mesh reconstruction, MaskCLIP/MobileSAM/DEVA for 2D semantic signals, and PyTorch3D for mesh-to-image rendering during evaluation.
-
-## Method Overview
-
-Given sparse multi-view RGB images, the pipeline:
-
-1. Runs **VGGT** to estimate depth maps, camera intrinsics, camera poses, and RGB frames for fusion.
-2. Extracts 2D semantic information:
-   - CLIP branch: object-aware MaskCLIP features from RGB frames.
-   - SAM branch: DEVA-tracked SAM instance masks.
-3. Compresses or converts 2D semantic attributes:
-   - CLIP branch: PCA compresses 512-D CLIP features to a compact feature space.
-   - SAM branch: tracked object IDs are converted to one-hot masks.
-4. Projects dense semantic maps into TSDF fusion and extracts a semantic mesh.
-5. Evaluates by rendering semantic mesh attributes back to 2D and computing mIoU.
+| Pipeline | 2D Model | 3D Reconstructor | Task | Dataset | Metric |
+|----------|----------|-------------------|------|---------|--------|
+| **CLIP Lifting** | MaskCLIP + MobileSAMv2 | VGGT (~20 frames) | Open-vocabulary segmentation | LERF-OVS, 3D-OVS | mIoU |
+| **SAM Lifting** | DEVA + SAM | VGGT (~20 frames) | Instance segmentation | LERF-OVS | mIoU |
+| **LLaVA Lifting** | SplatTalk / LLaVA-OneVision | FastVGGT (100 frames) | 3D Visual Question Answering | ScanQA (ScanNet) | EM, BLEU, METEOR |
 
 ## Repository Layout
 
 ```text
 .
-├── run_clip_reconstruct.sh      # CLIP semantic mesh reconstruction
-├── run_sam_reconstruct.sh       # SAM/DEVA instance mesh reconstruction
-├── run_eval.sh                  # Evaluation for clip or sam mode
-├── run_inference.py             # VGGT geometry inference
-├── extract_mesh_mode.py         # TSDF fusion with RGB/feature/mask attributes
-├── clip_lifting/                # CLIP feature extraction, PCA, projection, rendering
-├── sam_lifting/                 # SAM one-hot conversion and SAM mask rendering
-├── eval/                        # mIoU evaluation scripts
-├── vggt/                        # Vendored VGGT model code used by this pipeline
+├── run_inference.py              # [Shared] VGGT geometry inference (~20 frames)
+├── run_inference_fastvggt.py     # [Shared] FastVGGT geometry inference (100 frames)
+├── extract_mesh_mode.py          # [Shared] TSDF fusion + Marching Cubes (--mode rgb/feature/mask)
+├── run_eval.sh                   # [Shared] Evaluation dispatcher (clip / sam)
+├── visual_util.py                # [Shared] Sky segmentation, download helpers
+│
+├── clip_lifting/                 # === CLIP Lifting Pipeline ===
+│   ├── run_clip_reconstruct.sh   #   Entry: full reconstruction pipeline
+│   ├── compute_obj_feature.py    #   Step 2: MobileSAMv2 + MaskCLIP feature extraction
+│   ├── pca_encoder_obj.py        #   Step 3: PCA 512D → 48D compression
+│   ├── feature_projection.py     #   Step 4: Object features → dense pixel feature maps
+│   ├── smooth_mesh_feature.py    #   Step 6: Bilateral Laplacian smoothing (optional)
+│   ├── render_clip_feature.py    #   Eval: Mesh → 2D feature rendering (PyTorch3D)
+│   ├── compute_feature_openclip.py  # Alternative: OpenCLIP feature extraction
+│   ├── overlay_feature_vis.py    #   Visualization: feature overlay
+│   └── visualize_dense_feature_pca.py  # Visualization: PCA feature maps
+│
+├── sam_lifting/                  # === SAM Lifting Pipeline ===
+│   ├── run_sam_reconstruct.sh    #   Entry: full reconstruction pipeline
+│   ├── convert_ids_to_onehot.py  #   Step 3: Object ID maps → one-hot encoding
+│   ├── render_sam_mask.py        #   Eval: Mesh → 2D object ID rendering (PyTorch3D)
+│   └── prepare_pseudo_label.sh   #   Data prep: pseudo label generation
+│
+├── llm_inference/                # === LLaVA / VQA Pipeline ===
+│   ├── run_scene0050_mesh_vqa_c_route.sh    # Entry: single-scene VQA (8 steps)
+│   ├── run_scanqa_mesh_vqa_full_c_route.sh  # Entry: batch ScanQA evaluation
+│   ├── compute_splattalk_llava_dense_feature.py  # Step 4: SplatTalk/LLaVA patch features
+│   ├── compute_llava_dense_feature.py       # Alternative: HuggingFace LLaVA features
+│   ├── pca_encoder_dense_feature.py         # Step 5: PCA for dense features (C,H,W)
+│   ├── compute_dense_feature_norms.py       # L2 norm maps for dense features
+│   ├── mesh_feature_vqa.py                  # Step 7: VQA inference (entropy + LLaVA)
+│   ├── prepare_scannet_vggt_subset.py       # Step 1: ScanNet data preparation
+│   ├── prepare_scanqa_scene_annotations.py  # ScanQA annotation preprocessing
+│   └── evaluate_scanqa_em.py                # Step 8: Exact Match evaluation
+│
+├── eval/                         # === Evaluation Scripts ===
+│   ├── evaluate_clip_feature.py  #   CLIP mIoU evaluation
+│   ├── evaluate_sam_mask.py      #   SAM mIoU evaluation
+│   ├── eval_openclip.py          #   OpenCLIP evaluation
+│   ├── evaluate_iou_3dovs.py     #   3D-OVS IoU evaluation
+│   ├── evaluate_iou_loc.py       #   Localization IoU evaluation
+│   ├── evaluate_lerf_clip.py     #   LERF CLIP evaluation
+│   ├── evaluate_feature_compre_abla.py  # Feature compression ablation
+│   ├── eval_acc.py               #   Accuracy evaluation
+│   ├── calc_iou_table.py         #   IoU table summary
+│   ├── openclip_encoder.py       #   OpenCLIP encoder for evaluation
+│   ├── colormaps.py, colors.py, utils.py  # Visualization & evaluation utilities
+│   └── eval.sh                   #   Legacy evaluation script
+│
+├── scripts/                      # === Experimental / Testing Scripts ===
+│   ├── run_lerf_clip_compare_vggt_fastvggt.sh  # VGGT vs FastVGGT CLIP comparison
+│   ├── run_clip_crossval.sh      #   CLIP variant cross-validation
+│   ├── clip_crossval_compute_features.py  # Cross-validation feature extraction
+│   ├── summarize_clip_crossval.py         # Cross-validation summary
+│   ├── export_sam_object_geometry.py      # Export SAM object geometry
+│   └── export_selected_vertices.py        # Export selected mesh vertices
+│
+├── utils/                        # === Shared Utilities ===
+│   ├── general_utils.py          #   GPU garbage collection
+│   ├── MaskCLIPFeaturizer.py     #   MaskCLIP model wrapper
+│   └── OpenCLIPNetwork.py        #   OpenCLIP model wrapper
+│
+├── vggt/                         # Vendored VGGT / FastVGGT model code
 ├── submodules/
-│   └── Tracking-Anything-with-DEVA/
-│       ├── deva/
-│       ├── demo/batch_process_lerf.py
-│       ├── saves/               # local checkpoints, ignored by Git
-│       └── Grounded-Segment-Anything/segment_anything/
-├── data/README.md               # Dataset layout instructions
-├── docs/
-│   ├── WEIGHTS.md
-│   └── Semantic_Mesh_Reconstruction_for_Open-Vocabulary_3D_Segmentation_within_One_Minute.pdf
+│   └── Tracking-Anything-with-DEVA/  # DEVA video tracking (for SAM pipeline)
+├── data/                         # Datasets and outputs (gitignored)
+├── docs/                         # Paper PDF, weight instructions
 ├── environment.yml
 ├── requirements.txt
 └── THIRD_PARTY_NOTICES.md
@@ -53,9 +88,7 @@ Given sparse multi-view RGB images, the pipeline:
 
 ## Environment
 
-The tested environment uses Python 3.10, CUDA 12.1, PyTorch 2.3.1, torchvision 0.18.1, and PyTorch3D 0.7.8.
-
-Create the conda environment:
+Tested with Python 3.10, CUDA 12.1, PyTorch 2.3.1, PyTorch3D 0.7.8.
 
 ```bash
 conda env create -f environment.yml
@@ -63,190 +96,186 @@ conda activate semantic-mesh
 pip install -r requirements.txt
 ```
 
-If PyTorch3D installation fails, install it using the wheel or conda package matching your PyTorch/CUDA version, then rerun:
-
-```bash
-pip install -r requirements.txt
-```
-
-## Checkpoints
-
-Large model checkpoints are not tracked by Git. See [docs/WEIGHTS.md](docs/WEIGHTS.md) for the expected checkpoint locations.
-
-At runtime, VGGT downloads its checkpoint from Hugging Face through `torch.hub.load_state_dict_from_url` unless already cached.
-
-DEVA/SAM checkpoints should be placed under:
-
-```text
-submodules/Tracking-Anything-with-DEVA/saves/
-```
-
-Expected files:
-
-```text
-DEVA-propagation.pth
-mobile_sam.pt
-sam_vit_h_4b8939.pth
-```
+The LLaVA pipeline requires a separate `llava` conda environment with the SplatTalk-LLaVA-Inference dependencies.
 
 ## Data Layout
 
-Place datasets under `data/` using this structure:
-
 ```text
 data/
-  lerf_ovs/
+  lerf_ovs/                    # CLIP & SAM pipelines
     figurines/
       images/
       train_list.txt
       test_list.txt
-      clip/gt_clip/       # required for CLIP evaluation
-      sam/gt_sam/         # required for SAM evaluation
+      clip/gt_clip/            # Ground truth for CLIP evaluation
+      sam/gt_sam/              # Ground truth for SAM evaluation
     ramen/
     teatime/
     waldo_kitchen/
+
+  scannet_fastvggt/            # LLaVA / VQA pipeline
+    scene0050_00/
+      images/
+      train_list.txt
+      vggt_results/
 ```
 
-For 3D-OVS, use the same per-scene structure under:
+## Checkpoints
+
+See [docs/WEIGHTS.md](docs/WEIGHTS.md) for checkpoint locations.
+
+- **VGGT**: auto-downloaded from Hugging Face via `torch.hub`
+- **FastVGGT**: checkpoint at `<FastVGGT_ROOT>/ckpt/model_tracker_fixed_e20.pt`
+- **DEVA/SAM**: place under `submodules/Tracking-Anything-with-DEVA/saves/`
+- **LLaVA**: `lmms-lab/llava-onevision-qwen2-7b-ov` (auto-downloaded from Hugging Face)
+
+---
+
+## Pipeline 1: CLIP Lifting
+
+Reconstructs a 3D mesh with per-vertex CLIP features for open-vocabulary text querying.
 
 ```text
-data/3D_OVS/<scene>/
+images/ ──[VGGT]──> depth, pose, intrinsic
+    ──[MobileSAMv2 + MaskCLIP]──> object-level features (N, 512)
+    ──[PCA]──> compressed features (N, 48)
+    ──[Projection]──> dense pixel feature maps (C, H, W)
+    ──[TSDF Fusion + Marching Cubes]──> semantic mesh + vertex features
+    ──[Smoothing]──> smoothed mesh features (optional)
 ```
 
-Generated folders such as `vggt_results/`, `clip/`, `sam/`, `mesh/`, reports, rendered features, and evaluation outputs are ignored by Git.
-
-## CLIP Lifting Pipeline
-
-Run the full CLIP semantic mesh reconstruction pipeline:
+### Run
 
 ```bash
 conda activate semantic-mesh
-cd /path/to/Semantic_mesh
-
-bash run_clip_reconstruct.sh
+bash clip_lifting/run_clip_reconstruct.sh
 ```
 
-By default, the script processes LERF-OVS scenes:
-
-```text
-figurines ramen teatime waldo_kitchen
-```
-
-Override dataset root and scene list:
+Override datasets:
 
 ```bash
 BASE_OUTPUT_DIR=/path/to/data/lerf_ovs \
-DATASET_NAMES="figurines ramen" \
-bash run_clip_reconstruct.sh
+DATASET_NAMES="figurines ramen teatime waldo_kitchen" \
+bash clip_lifting/run_clip_reconstruct.sh
 ```
 
-Main stages:
-
-```text
-run_inference.py
-clip_lifting/compute_obj_feature.py
-clip_lifting/pca_encoder_obj.py
-clip_lifting/feature_projection.py
-extract_mesh_mode.py --mode feature
-```
-
-Main outputs:
-
-```text
-data/<dataset>/<scene>/vggt_results/
-data/<dataset>/<scene>/clip/language_features/
-data/<dataset>/<scene>/clip/pca_encode_features_dim48/
-data/<dataset>/<scene>/clip/dense_features_dim48/
-data/<dataset>/<scene>/mesh/fused_mesh_feature_dim48.ply
-data/<dataset>/<scene>/mesh/fused_feature_attributes_dim48.npy
-```
-
-## SAM Lifting Pipeline
-
-Run the SAM/DEVA instance mesh reconstruction pipeline:
-
-```bash
-conda activate semantic-mesh
-cd /path/to/Semantic_mesh
-
-bash run_sam_reconstruct.sh
-```
-
-Main stages:
-
-```text
-submodules/Tracking-Anything-with-DEVA/demo/batch_process_lerf.py
-sam_lifting/convert_ids_to_onehot.py
-extract_mesh_mode.py --mode mask
-```
-
-Main outputs:
-
-```text
-data/<dataset>/<scene>/sam/object_mask/
-data/<dataset>/<scene>/sam/object_mask_onehot/
-data/<dataset>/<scene>/mesh/fused_mesh_mask.ply
-data/<dataset>/<scene>/mesh/fused_mask_attributes.npy
-```
-
-## Evaluation
-
-Evaluate CLIP lifting:
+### Evaluate
 
 ```bash
 bash run_eval.sh clip
 ```
 
-Evaluate SAM lifting:
+### Outputs
+
+```text
+<scene>/vggt_results/           # Depth, poses, intrinsics, RGB
+<scene>/clip/language_features/ # Per-frame object features (_s.npy, _f.npy)
+<scene>/clip/pca_encode_features_dim48/  # PCA-compressed features
+<scene>/clip/dense_features_dim48/       # Dense pixel feature maps
+<scene>/mesh/fused_mesh_feature_dim48.ply         # 3D mesh
+<scene>/mesh/fused_feature_attributes_dim48.npy   # Vertex features
+```
+
+---
+
+## Pipeline 2: SAM Lifting
+
+Reconstructs a 3D mesh with per-vertex instance segmentation masks.
+
+```text
+images/ ──[VGGT]──> depth, pose, intrinsic
+    ──[DEVA + SAM]──> tracked object ID maps
+    ──[One-hot conversion]──> one-hot mask volumes
+    ──[TSDF Fusion + Marching Cubes]──> instance-segmented mesh
+```
+
+### Run
+
+```bash
+conda activate semantic-mesh
+bash sam_lifting/run_sam_reconstruct.sh
+```
+
+### Evaluate
 
 ```bash
 bash run_eval.sh sam
 ```
 
-CLIP evaluation renders mesh features to 2D and computes prompt-wise IoU against `clip/gt_clip`.
-
-SAM evaluation renders mesh object IDs to 2D and computes IoU against `sam/gt_sam`.
-
-Reports are saved under:
+### Outputs
 
 ```text
-data/<dataset>/reports_clip1/reports_pca_48/eval_report.txt
-data/<dataset>/reports_sam/reports/
+<scene>/sam/object_mask/         # DEVA-tracked object masks
+<scene>/sam/object_mask_onehot/  # One-hot encoded masks
+<scene>/mesh/fused_mesh_mask.ply          # 3D mesh
+<scene>/mesh/fused_mask_attributes.npy    # Vertex mask attributes
 ```
 
-## Tested Results
+---
 
-On LERF-OVS with PCA dimension 48, the clean project pipeline was tested on:
+## Pipeline 3: LLaVA Lifting (3D VQA)
+
+Reconstructs a 3D mesh with per-vertex LLaVA features, enabling 3D visual question answering. Uses FastVGGT (supports 100 frames) to match the SplatTalk baseline.
 
 ```text
-figurines
-ramen
-teatime
-waldo_kitchen
+ScanNet images (100 frames)
+    ──[FastVGGT]──> depth, pose, intrinsic
+    ──[SplatTalk/LLaVA]──> projected patch features + L2 norms
+    ──[PCA]──> compressed direction features
+    ──[TSDF Fusion x2]──> mesh with direction features + norm scalar
+    ──[PCA decode + norm restore + entropy selection]──> pseudo patches
+    ──[LLaVA generation]──> VQA answers
 ```
 
-CLIP evaluation mIoU:
+### Run (single scene)
+
+```bash
+SCENE_ID=scene0050_00 bash llm_inference/run_scene0050_mesh_vqa_c_route.sh
+```
+
+### Run (full ScanQA evaluation)
+
+```bash
+bash llm_inference/run_scanqa_mesh_vqa_full_c_route.sh
+```
+
+### Key steps (8 stages)
+
+1. `prepare_scannet_vggt_subset.py` — Prepare ScanNet image subset
+2. Inline script — Create symlinks and `train_list.txt`
+3. `run_inference_fastvggt.py` — FastVGGT inference (100 frames)
+4. `compute_splattalk_llava_dense_feature.py` — LLaVA feature extraction (normalized directions + L2 norms)
+5. `pca_encoder_dense_feature.py` — PCA compression of direction features
+6. `extract_mesh_mode.py --mode feature` — TSDF fusion (directions + norms separately)
+7. `mesh_feature_vqa.py` — PCA decode, norm restoration, entropy-based pseudo patch selection, LLaVA generation
+8. `evaluate_scanqa_em.py` + `scanqa_evaluator.py` — EM and official ScanQA metrics
+
+### Outputs
 
 ```text
-figurines      0.3931
-ramen          0.4764
-teatime        0.5769
-waldo_kitchen  0.3703
-overall avg    0.4542
+<scene>/vggt_results/                    # FastVGGT outputs
+<scene>/llava_7b_norm/                   # LLaVA features and norms
+<scene>/llava_norm/                      # PCA-compressed features
+<scene>/mesh/fused_llava_*_dim48.npy     # Mesh-lifted features
+outputs/scanqa_mesh_fastvggt_*/vqa/      # VQA predictions and evaluation
 ```
 
-The SAM reconstruction branch also completed successfully on all four scenes and produced `fused_mesh_mask.ply` and `fused_mask_attributes.npy`.
+---
 
-## Notes
+## Experimental Scripts
 
-- The smoothing step in `run_clip_reconstruct.sh` is currently present but commented out.
-- `run_sam_reconstruct.sh` assumes VGGT outputs already exist. In the current script, the VGGT inference line is intentionally commented because the CLIP pipeline or a prior run can generate `vggt_results/`.
-- `sam_lifting/render_sam_mask.py` contains dataset-specific prompt-to-ID mappings for LERF-OVS and 3D-OVS scenes.
-- Gurobi is optional for DEVA consensus. If unavailable, DEVA falls back to its non-Gurobi path.
+The `scripts/` directory contains testing and comparison experiments:
+
+| Script | Purpose |
+|--------|---------|
+| `run_lerf_clip_compare_vggt_fastvggt.sh` | Compare VGGT vs FastVGGT for CLIP lifting |
+| `run_clip_crossval.sh` | Cross-validate CLIP variants (OpenCLIP/MaskCLIP x crop/dense) |
+| `clip_crossval_compute_features.py` | Feature extraction for cross-validation |
+| `summarize_clip_crossval.py` | Summarize cross-validation results |
+| `export_sam_object_geometry.py` | Export SAM-segmented object geometry |
+| `export_selected_vertices.py` | Export selected mesh vertices |
 
 ## Citation
-
-If you use this code, please cite the accompanying paper:
 
 ```bibtex
 @article{semanticmesh2026,
@@ -256,4 +285,4 @@ If you use this code, please cite the accompanying paper:
 }
 ```
 
-Also cite the third-party projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party licenses.

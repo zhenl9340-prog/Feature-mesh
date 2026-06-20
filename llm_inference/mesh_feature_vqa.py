@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,43 @@ def inverse_transform_pca(features: np.ndarray, pca, batch_size: int) -> np.ndar
         end = min(start + batch_size, features.shape[0])
         chunks.append(pca.inverse_transform(features[start:end].astype(np.float32)))
     return np.concatenate(chunks, axis=0).astype(np.float32)
+
+
+def load_feature_norms(path: str, valid: np.ndarray | None) -> np.ndarray:
+    norms = load_feature_norm_array(path)
+    if valid is not None:
+        if norms.shape[0] != valid.shape[0]:
+            raise ValueError(
+                "Feature norm count does not match mesh feature vertex count before "
+                f"filtering: norms={norms.shape[0]}, features={valid.shape[0]}"
+            )
+        norms = norms[valid]
+
+    if not np.isfinite(norms).all():
+        raise ValueError("Mesh feature norms contain non-finite values.")
+    return norms.astype(np.float32)
+
+
+def load_feature_norm_array(path: str, mmap_mode: str | None = None) -> np.ndarray:
+    norms = np.load(Path(path).expanduser(), mmap_mode=mmap_mode)
+    if norms.ndim == 2 and norms.shape[1] == 1:
+        norms = norms[:, 0]
+    elif norms.ndim != 1:
+        raise ValueError(
+            f"Expected mesh feature norms with shape [V] or [V,1], got {norms.shape}"
+        )
+    return norms
+
+
+def restore_feature_magnitudes(attrs: np.ndarray, norms: np.ndarray) -> np.ndarray:
+    decoded_norms = np.linalg.norm(attrs, axis=1, keepdims=True)
+    attrs = attrs / np.clip(decoded_norms, 1e-6, None)
+    return attrs * norms[:, None]
+
+
+def compute_entropy_numpy(features: np.ndarray, batch_size: int) -> np.ndarray:
+    tensor = torch.from_numpy(features)
+    return compute_entropy(tensor, batch_size).numpy()
 
 
 def compute_entropy(features: torch.Tensor, batch_size: int) -> torch.Tensor:
@@ -61,10 +99,146 @@ def load_mesh_features(args) -> torch.Tensor:
         attrs = attrs.astype(np.float32)
         print(f"[mesh] Loaded raw features: {attrs.shape}")
 
+    if args.mesh_feature_norm_path:
+        norms = load_feature_norms(args.mesh_feature_norm_path, valid)
+        keep_norm = norms > args.min_feature_norm
+        if not keep_norm.any():
+            raise ValueError(
+                "No vertices remain after applying --min_feature_norm="
+                f"{args.min_feature_norm}."
+            )
+        if keep_norm.sum() != len(keep_norm):
+            print(
+                "[mesh] Dropping "
+                f"{len(keep_norm) - int(keep_norm.sum())} vertices with feature norm "
+                f"<= {args.min_feature_norm}."
+            )
+            attrs = attrs[keep_norm]
+            norms = norms[keep_norm]
+        attrs = restore_feature_magnitudes(attrs, norms)
+        restored_norms = np.linalg.norm(attrs, axis=1)
+        print(
+            "[mesh] Restored feature magnitudes from norm mesh: "
+            f"norms={norms.shape}, restored mean={restored_norms.mean():.4f}, "
+            f"min={restored_norms.min():.4f}, max={restored_norms.max():.4f}"
+        )
+
     features = torch.from_numpy(attrs)
     if args.normalize:
         features = F.normalize(features, p=2, dim=-1, eps=1e-6)
     return features
+
+
+def stream_decode_mesh_features_to_pseudo_patches(args) -> torch.Tensor:
+    if not args.pca_model_path:
+        raise ValueError("Streaming decode requires --pca_model_path.")
+
+    attrs = np.load(Path(args.mesh_feature_path).expanduser(), mmap_mode="r")
+    if attrs.ndim != 2:
+        raise ValueError(f"Expected mesh features with shape [V, C], got {attrs.shape}")
+
+    pca = load_pca_model(args.pca_model_path)
+    norms = None
+    if args.mesh_feature_norm_path:
+        norms = load_feature_norm_array(args.mesh_feature_norm_path, mmap_mode="r")
+        if norms.shape[0] != attrs.shape[0]:
+            raise ValueError(
+                "Feature norm count does not match mesh feature vertex count: "
+                f"norms={norms.shape[0]}, features={attrs.shape[0]}"
+            )
+
+    patch_tokens = args.patch_size * args.patch_size
+    num_select = args.num_blocks * patch_tokens
+    best_entropy = np.empty((0,), dtype=np.float32)
+    best_features = np.empty((0, pca.n_features_in_), dtype=np.float32)
+    kept_vertices = 0
+    dropped_invalid = 0
+    dropped_norm = 0
+
+    print(
+        "[mesh] Streaming PCA decode/top-k selection: "
+        f"vertices={attrs.shape[0]}, compressed_dim={attrs.shape[1]}, "
+        f"decoded_dim={pca.n_features_in_}, chunk={args.decode_batch_size}, "
+        f"target_vertices={num_select}"
+    )
+
+    for start in range(0, attrs.shape[0], args.decode_batch_size):
+        end = min(start + args.decode_batch_size, attrs.shape[0])
+        compressed = np.asarray(attrs[start:end]).astype(np.float32)
+        finite = np.isfinite(compressed).all(axis=1)
+
+        chunk_norms = None
+        if norms is not None:
+            chunk_norms = np.asarray(norms[start:end]).astype(np.float32)
+            finite &= np.isfinite(chunk_norms)
+            keep_norm = chunk_norms > args.min_feature_norm
+            dropped_norm += int((finite & ~keep_norm).sum())
+            valid = finite & keep_norm
+        else:
+            valid = finite
+
+        dropped_invalid += int((~finite).sum())
+
+        if not valid.any():
+            continue
+
+        if valid.sum() != len(valid):
+            compressed = compressed[valid]
+            if chunk_norms is not None:
+                chunk_norms = chunk_norms[valid]
+
+        decoded = pca.inverse_transform(compressed).astype(np.float32)
+        if chunk_norms is not None:
+            decoded = restore_feature_magnitudes(decoded, chunk_norms)
+        if args.normalize:
+            decoded = F.normalize(torch.from_numpy(decoded), p=2, dim=-1, eps=1e-6).numpy()
+
+        entropy = compute_entropy_numpy(decoded, args.entropy_batch_size)
+        kept_vertices += decoded.shape[0]
+
+        if best_features.size:
+            combined_entropy = np.concatenate([best_entropy, entropy], axis=0)
+            combined_features = np.concatenate([best_features, decoded], axis=0)
+        else:
+            combined_entropy = entropy
+            combined_features = decoded
+
+        k = min(num_select, combined_entropy.shape[0])
+        if k < combined_entropy.shape[0]:
+            idx = np.argpartition(combined_entropy, -k)[-k:]
+            order = np.argsort(combined_entropy[idx])[::-1]
+            idx = idx[order]
+        else:
+            idx = np.argsort(combined_entropy)[::-1]
+
+        best_entropy = combined_entropy[idx].astype(np.float32, copy=True)
+        best_features = combined_features[idx].astype(np.float32, copy=True)
+
+    if best_features.shape[0] < patch_tokens:
+        raise ValueError(
+            f"Need at least {patch_tokens} valid vertices for one pseudo patch block; "
+            f"got {best_features.shape[0]} after streaming decode."
+        )
+
+    num_blocks = min(args.num_blocks, best_features.shape[0] // patch_tokens)
+    selected = best_features[: num_blocks * patch_tokens]
+    blocks = selected.reshape(num_blocks, args.patch_size, args.patch_size, selected.shape[-1])
+    blocks = torch.from_numpy(blocks).permute(0, 3, 1, 2).contiguous()
+
+    if norms is not None and selected.size:
+        selected_norms = np.linalg.norm(selected, axis=1)
+        print(
+            "[mesh] Restored selected feature norms: "
+            f"mean={selected_norms.mean():.4f}, min={selected_norms.min():.4f}, "
+            f"max={selected_norms.max():.4f}"
+        )
+    print(
+        "[mesh] Streaming selection complete: "
+        f"kept_vertices={kept_vertices}, dropped_invalid={dropped_invalid}, "
+        f"dropped_low_norm={dropped_norm}, selected={selected.shape[0]} "
+        f"as {num_blocks} blocks: {tuple(blocks.shape)}"
+    )
+    return blocks
 
 
 def mesh_features_to_pseudo_patches(features: torch.Tensor, args) -> torch.Tensor:
@@ -159,11 +333,13 @@ def init_llava(args):
 
     model_base = args.model_base
     model_path = args.model_path
+    if not model_base:
+        model_base = None
     if not model_path:
         model_path = model_base
         model_base = None
 
-    model_name = get_model_name_from_path(model_path)
+    model_name = args.model_name_override or get_model_name_from_path(model_path)
     print(f"[llava] Loading model: {model_name}")
     tokenizer, model, _, context_len = load_pretrained_model(
         model_path,
@@ -174,7 +350,97 @@ def init_llava(args):
     )
     model.eval()
     model.tie_weights()
+    model.config.splattalk_keep_logits_dtype = True
+    patch_splattalk_qwen_logits_to_keep(model)
     return tokenizer, model, model_name, context_len
+
+
+def patch_splattalk_qwen_logits_to_keep(model) -> None:
+    if not model.__class__.__name__.lower().startswith("llavaqwen"):
+        return
+
+    original_forward = model.forward
+
+    def forward_with_logits_to_keep(
+        self,
+        input_ids: torch.LongTensor = None,
+        attention_mask: torch.Tensor = None,
+        position_ids: torch.LongTensor = None,
+        past_key_values=None,
+        inputs_embeds: torch.FloatTensor = None,
+        labels: torch.LongTensor = None,
+        use_cache: bool = None,
+        output_attentions: bool = None,
+        output_hidden_states: bool = None,
+        images: torch.FloatTensor = None,
+        image_sizes=None,
+        return_dict: bool = None,
+        modalities=None,
+        dpo_forward: bool = False,
+        cache_position=None,
+        training: bool = True,
+        logits_to_keep=0,
+        **kwargs,
+    ):
+        if inputs_embeds is None or labels is not None:
+            return original_forward(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                past_key_values=past_key_values,
+                inputs_embeds=inputs_embeds,
+                labels=labels,
+                use_cache=use_cache,
+                output_attentions=output_attentions,
+                output_hidden_states=output_hidden_states,
+                images=images,
+                image_sizes=image_sizes,
+                return_dict=return_dict,
+                modalities=modalities or ["image"],
+                dpo_forward=dpo_forward,
+                cache_position=cache_position,
+                training=training,
+            )
+
+        from transformers.modeling_outputs import CausalLMOutputWithPast
+
+        output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
+        output_hidden_states = (
+            output_hidden_states if output_hidden_states is not None else self.config.output_hidden_states
+        )
+        return_dict = return_dict if return_dict is not None else self.config.use_return_dict
+
+        outputs = self.model(
+            input_ids=None,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+            use_cache=use_cache,
+            output_attentions=output_attentions,
+            output_hidden_states=output_hidden_states,
+            return_dict=return_dict,
+        )
+
+        hidden_states = outputs[0]
+        if logits_to_keep and logits_to_keep > 0:
+            hidden_states = hidden_states[:, -logits_to_keep:, :]
+        logits = self.lm_head(hidden_states)
+        if not getattr(self.config, "splattalk_keep_logits_dtype", False):
+            logits = logits.float()
+
+        if not return_dict:
+            return (logits,) + outputs[1:]
+
+        return CausalLMOutputWithPast(
+            loss=None,
+            logits=logits,
+            past_key_values=outputs.past_key_values,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+        )
+
+    model.forward = types.MethodType(forward_with_logits_to_keep, model)
 
 
 def init_hf_llava(args):
@@ -280,6 +546,7 @@ def generate_answer(model, tokenizer, model_name: str, feature_blocks: torch.Ten
             do_sample=args.do_sample,
             temperature=args.temperature,
             max_new_tokens=args.max_new_tokens,
+            logits_to_keep=1,
             use_cache=False,
         )
 
@@ -418,10 +685,21 @@ def main():
         "Run a SplatTalk-style entropy baseline over semantic mesh vertex features."
     )
     parser.add_argument("--mesh_feature_path", required=True)
+    parser.add_argument(
+        "--mesh_feature_norm_path",
+        default="",
+        help=(
+            "Optional mesh-lifted per-vertex L2 norm path. Use this when the PCA "
+            "features were fitted on L2-normalized dense features: after PCA decode, "
+            "decoded directions are re-normalized and multiplied by these norms."
+        ),
+    )
+    parser.add_argument("--min_feature_norm", type=float, default=1e-6)
     parser.add_argument("--pca_model_path", default=None)
     parser.add_argument("--llava_repo", default="~/Lingzhen/SplatTalk-LLaVA-Inference")
     parser.add_argument("--model_base", default="lmms-lab/llava-onevision-qwen2-7b-ov")
     parser.add_argument("--model_path", default="")
+    parser.add_argument("--model_name_override", default=None)
     parser.add_argument("--backend", choices=["auto", "hf", "splattalk"], default="auto")
     parser.add_argument("--question", default="")
     parser.add_argument("--question_json", default="")
@@ -444,6 +722,15 @@ def main():
     parser.add_argument("--attn_implementation", default=None)
     parser.add_argument("--normalize", action="store_true")
     parser.add_argument(
+        "--disable_stream_decode_topk",
+        action="store_true",
+        help=(
+            "Disable memory-efficient PCA decode/top-k selection. By default, PCA "
+            "mesh features are decoded in chunks and only selected pseudo-patch "
+            "vertices are kept in memory."
+        ),
+    )
+    parser.add_argument(
         "--feature_space",
         choices=["auto", "projected", "vision"],
         default="auto",
@@ -464,8 +751,11 @@ def main():
         tokenizer, model, model_name, context_len = init_hf_llava(args)
     else:
         tokenizer, model, model_name, context_len = init_llava(args)
-    features = load_mesh_features(args)
-    feature_blocks = mesh_features_to_pseudo_patches(features, args)
+    if args.pca_model_path and not args.disable_stream_decode_topk:
+        feature_blocks = stream_decode_mesh_features_to_pseudo_patches(args)
+    else:
+        features = load_mesh_features(args)
+        feature_blocks = mesh_features_to_pseudo_patches(features, args)
 
     hidden_size = get_hidden_size(model)
     feature_blocks = project_feature_blocks_if_needed(model, feature_blocks, hidden_size, args)

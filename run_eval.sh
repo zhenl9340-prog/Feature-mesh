@@ -1,6 +1,7 @@
 #!/bin/bash
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+PYTHON_CMD=(${PYTHON_CMD:-python})
 
 BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/lerf_ovs}"
 DATASET_NAMES=(${DATASET_NAMES:-figurines ramen teatime waldo_kitchen})
@@ -36,6 +37,12 @@ set -e
 
 declare -A TIME_LOGS
 declare -A IOU_LOGS
+declare -A CLIP_MASK_THRESH
+CLIP_MASK_THRESH["figurines"]="${MASK_THRESH_FIGURINES:-0.5}"
+CLIP_MASK_THRESH["ramen"]="${MASK_THRESH_RAMEN:-0.6}"
+CLIP_MASK_THRESH["teatime"]="${MASK_THRESH_TEATIME:-0.5}"
+CLIP_MASK_THRESH["waldo_kitchen"]="${MASK_THRESH_WALDO_KITCHEN:-0.5}"
+DEFAULT_CLIP_MASK_THRESH="${DEFAULT_CLIP_MASK_THRESH:-0.5}"
 
 get_now() {
     date +%s.%N
@@ -68,9 +75,9 @@ for folder_name in "${DATASET_NAMES[@]}"; do
     if [ "$MODE" = "rgb" ]; then
         :
     elif [ "$MODE" = "sam" ]; then
-        python sam_lifting/render_sam_mask.py --dataset_path "$dataset_path" --save_id_map --save_vis
+        "${PYTHON_CMD[@]}" sam_lifting/render_sam_mask.py --dataset_path "$dataset_path" --save_id_map --save_vis
     else
-        python clip_lifting/render_clip_feature.py --dataset_path "$dataset_path"  --n_components "$n_components" --vis 
+        "${PYTHON_CMD[@]}" clip_lifting/render_clip_feature.py --dataset_path "$dataset_path"  --n_components "$n_components" --vis 
     fi
     end_render=$(get_now)
     dur_render=$(calc_duration "$start_render" "$end_render")
@@ -81,16 +88,18 @@ for folder_name in "${DATASET_NAMES[@]}"; do
     if [ "$MODE" = "rgb" ]; then
         eval_output=""
     elif [ "$MODE" = "sam" ]; then
-        eval_output=$(python eval/evaluate_sam_mask.py --dataset_path "$dataset_path")
+        eval_output=$("${PYTHON_CMD[@]}" eval/evaluate_sam_mask.py --dataset_path "$dataset_path")
         echo "$eval_output"
     else
-        eval_output=$(python eval/evaluate_clip_feature.py \
+        mask_thresh="${CLIP_MASK_THRESH[$folder_name]:-$DEFAULT_CLIP_MASK_THRESH}"
+        echo "Using mask_thresh=$mask_thresh for $folder_name"
+        eval_output=$("${PYTHON_CMD[@]}" eval/evaluate_clip_feature.py \
             --dataset_name "${folder_name}" \
             --feat_dir "${BASE_OUTPUT_DIR}/${folder_name}/clip/render_clip_dim${n_components}/features" \
             --output_dir "${BASE_OUTPUT_DIR}/eval_result_clip2" \
             --label_folder "${BASE_OUTPUT_DIR}/${folder_name}/clip/gt_clip" \
             --pca_model_path "${BASE_OUTPUT_DIR}/${folder_name}/clip/pca_model_dim${n_components}.pkl" \
-            --mask_thresh 0.6 \
+            --mask_thresh "$mask_thresh" \
             --rgb_dir "${BASE_OUTPUT_DIR}/${folder_name}/vggt_results/rgb" \
             --heatmap_alpha 0.5)
 

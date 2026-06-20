@@ -21,7 +21,8 @@ class UnboundedTSDFFuser:
                  intrinsics: List[torch.Tensor],
                  masks: List[torch.Tensor] = None,
                  device="cuda",
-                 mode="rgb"
+                 mode="rgb",
+                 sdf_trunc_multiplier=15.0
                 #  encode_mode=False
                  ):
         """
@@ -38,6 +39,7 @@ class UnboundedTSDFFuser:
         self.w2cs = [c.to(device) for c in w2c_matrices]
         self.ks = [k.to(device) for k in intrinsics]
         self.mode = mode
+        self.sdf_trunc_multiplier = float(sdf_trunc_multiplier)
         # self.encode_mode = encode_mode
         
         if masks is None:
@@ -71,7 +73,7 @@ class UnboundedTSDFFuser:
         mag = torch.linalg.norm(y, ord=2, dim=-1)[..., None]
         return torch.where(mag < 1, y, (1 / (2-mag) * (y/mag)))
 
-    def compute_sdf_and_attributes_perframe(self, points, depth_map, rgb_map, mask_map, w2c, K):
+    def compute_sdf_and_attributes_perframe(self, points, depth_map, rgb_map, mask_map, w2c, K, sample_attributes=True):
         """
         适配 UnboundedTSDFFuser 的每帧计算函数
         替代了原有的 project_points + 循环内的采样代码
@@ -125,16 +127,18 @@ class UnboundedTSDFFuser:
         #     align_corners=True
         # ).reshape(-1, 1)
         
-        # Sample Attributes (RGB or Features)
-        # 假设 rgb_map 是 [C, H, W]
-        num_channels = rgb_map.shape[0]
-        sampled_attributes = torch.nn.functional.grid_sample(
-            rgb_map[None, ...], 
-            grid, 
-            mode='bilinear', 
-            padding_mode='border', 
-            align_corners=True
-        ).reshape(num_channels, -1).T # [N, C]
+        sampled_attributes = None
+        if sample_attributes:
+            # Sample Attributes (RGB or Features)
+            # 假设 rgb_map 是 [C, H, W]
+            num_channels = rgb_map.shape[0]
+            sampled_attributes = torch.nn.functional.grid_sample(
+                rgb_map[None, ...], 
+                grid, 
+                mode='bilinear', 
+                padding_mode='border', 
+                align_corners=True
+            ).reshape(num_channels, -1).T # [N, C]
 
         # 3. 计算 SDF
         sdf = sampled_depth - z_cam
@@ -152,11 +156,11 @@ class UnboundedTSDFFuser:
         # Contraction-aware truncation
         if inv_contraction is not None:
             mask_contracted = torch.linalg.norm(samples, dim=-1) > 1
-            sdf_trunc = 5 * voxel_size * torch.ones_like(samples[:, 0])
+            sdf_trunc = self.sdf_trunc_multiplier * voxel_size * torch.ones_like(samples[:, 0])
             sdf_trunc[mask_contracted] *= 1/(2 - torch.linalg.norm(samples, dim=-1)[mask_contracted].clamp(max=1.9))
             samples = inv_contraction(samples)
         else:
-            sdf_trunc = 5 * voxel_size
+            sdf_trunc = self.sdf_trunc_multiplier * voxel_size
             
         tsdfs = torch.ones_like(samples[:, 0]) 
         weights = torch.zeros_like(samples[:, 0])
@@ -180,7 +184,8 @@ class UnboundedTSDFFuser:
                 rgb_map, 
                 mask_map, 
                 w2c, 
-                K
+                K,
+                sample_attributes=return_attributes
             )
 
             if sdf is None:
@@ -252,6 +257,7 @@ class UnboundedTSDFFuser:
         N = resolution
         voxel_size = (self.radius * 2 / N)
         print(f"[Fuser] Voxel size: {voxel_size:.4f}, Resolution: {N}")
+        print(f"[Fuser] SDF truncation multiplier: {self.sdf_trunc_multiplier:g}")
 
         sdf_function = lambda x: self.compute_unbounded_tsdf(x, inv_contraction, voxel_size,num_channels=0, return_attributes=False)
         
@@ -594,6 +600,9 @@ def main():
     parser.add_argument('--feature_name', type=str, default=None,
                         help="Optional name used in output files for feature mode, e.g. llava. "
                              "Default keeps existing output names.")
+    parser.add_argument('--sdf_trunc_multiplier', type=float, default=15.0,
+                        help="Multiplier for voxel_size when computing sdf_trunc. "
+                             "Default 15.0 improves thin-surface hole filling on noisy FastVGGT depths.")
     args = parser.parse_args()
 
     if args.mode == 'feature' and args.n_components is None:
@@ -627,7 +636,8 @@ def main():
         w2c_matrices=w2c_list,
         intrinsics=intrinsics,
         device=device,
-        mode=mode
+        mode=mode,
+        sdf_trunc_multiplier=args.sdf_trunc_multiplier
     )
     # import ipdb; ipdb.set_trace()
     print("Extracting mesh...")
@@ -644,19 +654,24 @@ def main():
     if not os.path.exists(output_dir):
         os.makedirs(output_dir, exist_ok=True)
 
+    trunc_suffix = ""
+    if abs(args.sdf_trunc_multiplier - 15.0) > 1e-6:
+        trunc_value = ("%g" % args.sdf_trunc_multiplier).replace(".", "p")
+        trunc_suffix = f"_trunc{trunc_value}"
+
     if mode == 'feature':
         if args.feature_name:
-            npy_name = f"fused_{args.feature_name}_{mode}_attributes_dim{N_COMPONENTS}.npy"
-            ply_name = f"fused_mesh_{args.feature_name}_{mode}_dim{N_COMPONENTS}.ply"
+            npy_name = f"fused_{args.feature_name}_{mode}_attributes_dim{N_COMPONENTS}{trunc_suffix}.npy"
+            ply_name = f"fused_mesh_{args.feature_name}_{mode}_dim{N_COMPONENTS}{trunc_suffix}.ply"
         else:
-            npy_name = f"fused_{mode}_attributes_dim{N_COMPONENTS}.npy"
-            ply_name = f"fused_mesh_{mode}_dim{N_COMPONENTS}.ply"
+            npy_name = f"fused_{mode}_attributes_dim{N_COMPONENTS}{trunc_suffix}.npy"
+            ply_name = f"fused_mesh_{mode}_dim{N_COMPONENTS}{trunc_suffix}.ply"
 
         # npy_name = f"fused_{mode}_attributes_auto_dim3.npy"
         # ply_name = f"fused_mesh_{mode}_auto_dim3.ply"
     else:
-        npy_name = f"fused_{mode}_attributes.npy"
-        ply_name = f"fused_mesh_{mode}.ply"
+        npy_name = f"fused_{mode}_attributes{trunc_suffix}.npy"
+        ply_name = f"fused_mesh_{mode}{trunc_suffix}.ply"
 
     np.save(os.path.join(output_dir, npy_name), fused_attributes)
     print(f"Saved raw attributes to {npy_name}")
