@@ -1,0 +1,63 @@
+%% ============================================================
+%% Section 2: Related Work (Restructured)
+%% ============================================================
+%%
+%% Structure:
+%%   2.1 (paragraph) 3D Reconstruction
+%%   2.2 (paragraph) Foundation-Model-Based 3D Scene Understanding
+%%   2.3 (paragraph) Lifting 2D Features to 3D
+%%
+%% Citation key mapping (adjust to match your .bib):
+%%   \cite{nerf}       -> original [29] (NeRF)
+%%   \cite{3dgs}       -> original [6]  (3DGS, Kerbl et al.)
+%%   \cite{dust3r}     -> original [44] (DUSt3R)
+%%   \cite{mast3r}     -> original [23] (MASt3R)
+%%   \cite{vggt}       -> original [43] (VGGT)
+%%   \cite{clip}       -> original [34] (CLIP)
+%%   \cite{lseg}       -> original [24] (LSeg)
+%%   \cite{dino}       -> original [1]  (DINO)
+%%   \cite{sam}        -> original [21] (SAM)
+%%   \cite{samv2}      -> original [35] (SAMv2)
+%%   \cite{seem}       -> original [55] (SEEM)
+%%   \cite{lerf}       -> original [20] (LERF)
+%%   \cite{langsplat}  -> original [33] (LangSplat)
+%%   \cite{opengaussian} -> original [45] (OpenGaussian)
+%%   \cite{cos3d}      -> original [54] (COS3D)
+%%   \cite{deva}       -> original [5]  (DEVA)
+%%   \cite{gaussiangrouping} -> original [47] (Gaussian Grouping)
+%%   \cite{sa3d}       -> new reference  (SA3D, Cen et al.)
+%%   \cite{3dllm}      -> new reference  (3D-LLM, Hong et al.)
+%%   \cite{splattalk}  -> new reference  (SplatTalk)
+%%   \cite{llava}      -> new reference  (LLaVA-OneVision)
+%%   \cite{conceptfusion} -> original [15] (ConceptFusion)
+%%   \cite{openscene}  -> original [32] (OpenScene)
+%%   \cite{tsdf}       -> original [7]  (Curless & Levoy)
+%%
+%% NOTE: numeric references like \cite{nerf_followup1,nerf_followup2}
+%%       are placeholders; replace with your actual .bib keys.
+%% ============================================================
+
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{3D Reconstruction.}
+Neural Radiance Fields (NeRF)~\cite{nerf} and its subsequent works~\cite{barron2022mipnerf360,muller2022instant,sun2022direct} represent scenes as implicit volumetric functions optimized through differentiable rendering, achieving photorealistic novel-view synthesis but requiring dense multi-view images and lengthy per-scene optimization. 3D Gaussian Splatting (3DGS)~\cite{3dgs} replaces the implicit volume with explicit anisotropic Gaussian primitives and a tile-based rasterizer, reducing both training and rendering time by orders of magnitude while maintaining comparable visual quality~\cite{huang20242dgs,yu2024mipsplatting,ye2024gsplatloc,zwicker2001ewa,hamdi2024ges}. Nevertheless, both paradigms rely on per-scene optimization from Structure-from-Motion (SfM) initialization, which itself demands dense, overlapping views to produce reliable camera poses and sparse point clouds. This dense-view dependency limits their applicability in practical scenarios where only a handful of images are available.
+
+More recently, feed-forward architectures have emerged as a promising alternative that amortizes reconstruction across scenes. DUSt3R~\cite{dust3r} and MASt3R~\cite{mast3r} predict dense pointmaps from image pairs via transformer-based regression, while VGGT~\cite{vggt} further extends this paradigm to unposed multi-view inputs, jointly predicting camera parameters, dense depth, and point maps in a single forward pass without any test-time optimization. These models enable reliable 3D reconstruction from as few as ${\sim}20$ sparse views, entirely bypassing the need for SfM pre-processing. However, they focus exclusively on geometry and appearance; they do not produce semantically enriched representations. Our work bridges this gap by coupling the geometric priors from a feed-forward model with volumetric semantic fusion, yielding an explicit surface mesh whose vertices carry task-specific features without time-consuming per-scene optimization.
+
+\paragraph{Foundation-Model-Based 3D Scene Understanding.}
+Driven by the success of vision--language models (e.g., CLIP~\cite{clip}, LSeg~\cite{lseg}, DINO~\cite{dino}) and large segmentation models (e.g., SAM~\cite{sam}, SAMv2~\cite{samv2}, SEEM~\cite{seem}), a rich body of work has explored embedding 2D foundation-model features into 3D representations.
+
+For \emph{open-vocabulary segmentation}, NeRF-based methods~\cite{lerf,kerr2023lerf3d} distill CLIP features into implicit radiance fields via volumetric rendering losses, yielding view-consistent semantic fields but inheriting slow per-scene optimization and the absence of explicit surfaces. 3DGS-based methods have become the dominant paradigm owing to their real-time rendering speed. LangSplat~\cite{langsplat} trains a scene-specific autoencoder to compress CLIP features and supervises them through splatting-based rendering. OpenGaussian~\cite{opengaussian} avoids the autoencoder by directly associating SAM-based instance features with Gaussian primitives via a two-stage training strategy. COS3D~\cite{cos3d} further improves cross-view consistency by leveraging multi-granularity SAM masks and co-occurrence statistics.
+
+For \emph{3D instance segmentation}, SA3D~\cite{sa3d} uses SAM prompts to segment a NeRF scene via iterative rendering and mask back-projection. Gaussian Grouping~\cite{gaussiangrouping} couples 3DGS with DEVA-tracked~\cite{deva} instance masks, training per-Gaussian identity features through differentiable rendering.
+
+For \emph{3D visual question answering}, 3D-LLM~\cite{3dllm} renders multi-view features from a pre-trained 3D representation and feeds them to a language model for spatial reasoning. SplatTalk~\cite{splattalk} builds on 3DGS to fuse multi-view features from LLaVA-OneVision~\cite{llava} into Gaussian primitives and selects informative patches for answer generation.
+
+Despite their progress, the overall effectiveness of these Gaussian-based methods is limited, as they lack an explicit one-to-one correspondence between each 2D pixel and its corresponding 3D surface during the lifting process and require time-consuming per-scene optimization. Moreover, each method is tailored to a single foundation model with a bespoke training procedure, and all assume dense input views pre-processed by SfM.
+
+\paragraph{Lifting 2D Features to 3D.}
+The scarcity of large-scale 3D semantic annotations has motivated a general paradigm of lifting 2D foundation-model features into 3D representations. The core challenge lies in how to aggregate per-frame features into a coherent 3D structure. Rendering-based approaches~\cite{lerf,langsplat} supervise a 3D feature field through differentiable rendering losses, achieving tight 2D--3D alignment at the cost of per-scene optimization. Projection-based approaches~\cite{conceptfusion,openscene} back-project features onto 3D primitives using depth and poses, avoiding optimization but suffering from view-dependent noise and inconsistent features in sparsely observed regions. TSDF-based volumetric integration~\cite{tsdf} can naturally co-integrate per-pixel attributes alongside depth with built-in multi-view averaging; however, naively storing high-dimensional feature vectors (e.g., 512-D CLIP embeddings) in a dense voxel grid incurs prohibitive memory costs, limiting its practical applicability for semantic fusion.
+
+In contrast, our method requires no time-consuming optimization and efficiently produces an explicit surface mesh that naturally provides a clearer correspondence between 2D pixels and 3D points, yielding spatially coherent and accurate semantic representations with well-defined boundaries. Our framework overcomes the memory bottleneck of naive TSDF-based semantic fusion through principal feature compression, enabling high-dimensional features to be co-integrated alongside depth in a standard voxel grid. Furthermore, because the TSDF fusion mechanism is agnostic to the type of per-pixel features being integrated, the same mesh-based pipeline naturally accommodates diverse foundation models---CLIP for open-vocabulary segmentation, SAM for instance segmentation, and LLaVA for visual question answering---without redesigning the lifting procedure for each model. Combined with a feed-forward geometry backbone, the entire framework naturally accommodates sparse-view inputs with as few as ${\sim}20$ images, processing each scene within one minute.

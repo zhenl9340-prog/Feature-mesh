@@ -1,0 +1,10 @@
+[
+  {"question": "What food is shown in this scene?"},
+  {"question": "What toppings can you see on the ramen?"},
+  {"question": "What color is the bowl?"},
+  {"question": "Are there any utensils visible?"},
+  {"question": "What is next to the bowl of ramen?"},
+  {"question": "Is there any drink in the scene?"},
+  {"question": "What is the table surface made of?"},
+  {"question": "How would you describe the overall setting?"}
+]

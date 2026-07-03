@@ -1,0 +1,177 @@
+%% ============================================================
+%% Section 4: Experiments (Restructured v2)
+%% ============================================================
+%%
+%% Structure:
+%%   4.1 Experimental Setup       (trimmed from original 4.1)
+%%   4.2 Main Results             (merged: CLIP + SAM + LLaVA as subsubsections)
+%%     4.2.1 Open-Vocabulary 3D Segmentation   (trimmed from original 4.2)
+%%     4.2.2 Instance Segmentation             (reframed from original 4.4)
+%%     4.2.3 3D Visual Question Answering      (NEW, placeholder)
+%%   4.3 Ablation Study           (from original 4.3, kept)
+%%   4.4 Analysis on Input View Count          (NEW, placeholder)
+%%
+%% Tables: 1 & 2 (CLIP), 3 (ablation), 4 (PCA dim), 5 (SAM),
+%%         6 (VQA, new placeholder), 7 (view count, new placeholder)
+%%
+%% Citation key mapping: same as section3_method.tex
+%% ============================================================
+
+
+\section{Experiments}
+\label{sec:experiments}
+
+
+% =================================================================
+%  4.1  Experimental Setup
+% =================================================================
+\subsection{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Implementation details.}
+All three pipelines share the same geometry backbone: VGGT~\cite{vggt} processes ${\sim}20$ sparse input views to jointly estimate depth maps and camera parameters, which are then integrated via TSDF fusion (voxel grid $512^3$, truncation distance $5\times$ voxel size) and Marching Cubes to produce the base mesh. For CLIP lifting, we use MobileSAMv2~\cite{mobilesam} and MaskCLIP (ViT-B/16)~\cite{maskclip} to extract 512-D region-level features, compressed to 48-D via PCA. For SAM lifting, we use DEVA~\cite{deva} with SAM~\cite{sam} for cross-view instance tracking and one-hot encoding. For LLaVA lifting, we extract dense patch features with LLaVA-OneVision~\cite{llava}, apply direction--norm separation and PCA compression to 48-D, and perform dual TSDF fusion. All experiments run on a single NVIDIA RTX 4090 GPU.
+
+\paragraph{Datasets.}
+For open-vocabulary segmentation, we use the LERF dataset~\cite{langsplat} and the 3D-OVS dataset~\cite{3dovs}. For instance segmentation, we evaluate on the LERF dataset with instance-level annotations. For 3D~VQA, we use ScanQA~\cite{scanqa} built on ScanNet~\cite{scannet}.
+
+\paragraph{Baselines.}
+For open-vocabulary segmentation, we compare with LangSplat~\cite{langsplat}, OpenGaussian~\cite{opengaussian}, and COS3D~\cite{cos3d}. Since COLMAP fails under our sparse-view setting, we provide all methods with VGGT-estimated camera parameters for fair comparison. For instance segmentation, we compare with Gaussian Grouping~\cite{gaussiangrouping}. For 3D~VQA, we compare with SplatTalk~\cite{splattalk}.
+
+\paragraph{Metrics.}
+For segmentation tasks, we report mIoU, mAcc, and processing time. For 3D~VQA, we report EM, BLEU-1, BLEU-4, METEOR, ROUGE-L, and CIDEr.
+
+
+% =================================================================
+%  4.2  Main Results
+% =================================================================
+\subsection{Main Results}
+\label{sec:main_results}
+
+We evaluate the three instantiations of our framework on their respective benchmarks. Across all tasks, our method achieves competitive or superior accuracy while running significantly faster than baseline approaches that require per-scene optimization.
+
+% -----------------------------------------------------------------
+%  4.2.1  Open-Vocabulary 3D Segmentation
+% -----------------------------------------------------------------
+\subsubsection{Open-Vocabulary 3D Segmentation}
+\label{sec:exp_clip}
+
+Tables~\ref{tab:lerf} and~\ref{tab:3dovs} report quantitative results on the LERF and 3D-OVS benchmarks. On LERF, our method achieves 54.41\% mIoU and 91.19\% mAcc, ranking first in both metrics. The mAcc margin over the second-best COS3D~\cite{cos3d} reaches 14.74 points, indicating substantially more balanced per-class recognition. On 3D-OVS, the advantage is more pronounced: 87.42\% mIoU and 100\% mAcc, surpassing the strongest competitor by over 10 points in mIoU.
+
+In terms of efficiency, our feed-forward pipeline processes each LERF scene in approximately 0.80 minutes, yielding speedups of $53\times$ and $84\times$ over OpenGaussian and LangSplat, respectively. On 3D-OVS, the speedups reach $107\times$ and $288\times$.
+
+Figure~\ref{fig:qualitative} presents qualitative comparisons. Baselines tend to produce fragmented masks or boundary leakage, while our method yields spatially coherent regions with well-delineated contours, consistent with the quantitative gains.
+
+% -----------------------------------------------------------------
+%  4.2.2  Instance Segmentation
+% -----------------------------------------------------------------
+\subsubsection{Instance Segmentation}
+\label{sec:exp_sam}
+
+Table~\ref{tab:sam} reports instance segmentation results on the LERF dataset. Our method achieves 69.04\% mIoU and 98.08\% mAcc, outperforming Gaussian Grouping~\cite{gaussiangrouping} by 8.66 and 14.70 percentage points respectively. The large mAcc margin confirms that multi-view one-hot voting followed by argmax produces highly consistent instance assignments, effectively suppressing occasional 2D tracking mis-associations. Our pipeline also runs roughly $22\times$ faster (0.9 vs.\ 19.8 minutes), since it projects pre-computed masks via single-pass TSDF fusion rather than requiring per-scene optimization of identity features on 3D Gaussians.
+
+% -----------------------------------------------------------------
+%  4.2.3  3D Visual Question Answering
+% -----------------------------------------------------------------
+\subsubsection{3D Visual Question Answering}
+\label{sec:exp_vqa}
+
+%% Placeholder numbers marked with XX.X.
+
+%% ----- Placeholder table -----
+%% Uncomment and fill in once results are available.
+% \begin{table}[t]
+%   \caption{3D VQA results on the ScanQA validation set.}
+%   \label{tab:vqa}
+%   \centering
+%   \small
+%   \begin{tabular}{l cccccc}
+%     \toprule
+%     Method & EM & BLEU-1 & BLEU-4 & METEOR & ROUGE-L & CIDEr \\
+%     \midrule
+%     SplatTalk~\cite{splattalk}
+%       & XX.X & XX.X & XX.X & XX.X & XX.X & XX.X \\
+%     Ours
+%       & \textbf{XX.X} & \textbf{XX.X} & \textbf{XX.X}
+%       & \textbf{XX.X} & \textbf{XX.X} & \textbf{XX.X} \\
+%     \bottomrule
+%   \end{tabular}
+% \end{table}
+
+Table~\ref{tab:vqa} reports 3D~VQA results on the ScanQA validation set. Our method achieves an EM of \texttt{XX.X}\% and a CIDEr of \texttt{XX.X}, compared to \texttt{XX.X}\% and \texttt{XX.X} for SplatTalk~\cite{splattalk}.
+%% TODO: fill in comparative analysis once numbers are available.
+Notably, while SplatTalk requires per-scene 3DGS training with dense views, our method operates in a feed-forward manner with only ${\sim}20$ sparse frames, substantially reducing the preprocessing overhead. This demonstrates that the proposed framework generalizes beyond segmentation tasks to language generation.
+
+
+% =================================================================
+%  4.3  Ablation Study
+% =================================================================
+\subsection{Ablation Study}
+\label{sec:ablation}
+
+We conduct ablation studies on the LERF dataset to validate the key design choices: the smoothing strategy (Sec.~\ref{sec:abl_smooth}), the feature compression approach (Sec.~\ref{sec:abl_compress}), and the sensitivity to the principal feature compression target dimensionality (Sec.~\ref{sec:abl_dim}).
+
+
+% -----------------------------------------------------------------
+%  4.3.1  Effect of Smoothing Strategy
+% -----------------------------------------------------------------
+\subsubsection{Effect of Smoothing Strategy}
+\label{sec:abl_smooth}
+
+We compare two settings---no smoothing and our bilateral Laplacian smoothing---with quantitative results in Table~\ref{tab:ablation} and a qualitative comparison in Figure~\ref{fig:smoothing}. As shown in Table~\ref{tab:ablation}, omitting smoothing yields 50.40\% mIoU, as per-vertex features aggregated from multiple views retain local noise that produces fragmented masks. Applying our bilateral Laplacian smoothing raises mIoU to 54.41\%, a gain of 4.01 percentage points. The bilateral weighting scales each neighbor's contribution by a Gaussian kernel on feature-space distance, promoting averaging within semantically homogeneous regions while suppressing diffusion across object boundaries, thereby reducing intra-object noise without inter-object blending. Figure~\ref{fig:smoothing} visualizes the effect on the query ``red toy chair.'' Without smoothing (left), scattered fragments unrelated to the target are incorrectly activated in the lower-left corner (red circle), caused by noisy per-vertex features producing spurious high-similarity scores. With our bilateral Laplacian smoothing (right), these artifacts are entirely eliminated while the target chair retains its original contour, confirming that the feature-dependent weighting prevents cross-boundary diffusion and preserves sharp semantic transitions.
+
+
+% -----------------------------------------------------------------
+%  4.3.2  Effect of Feature Compression Strategy
+% -----------------------------------------------------------------
+\subsubsection{Effect of Feature Compression Strategy}
+\label{sec:abl_compress}
+
+We compare three compression strategies in Table~\ref{tab:ablation}. Directly assigning 512-dimensional CLIP vectors to mesh vertices triggers an out-of-memory error, confirming that dimensionality reduction is indispensable. The autoencoder approach of LangSplat~\cite{langsplat} compresses features to 3 dimensions and requires 2.87 minutes per scene, yet achieves only 36.90\% mIoU---the extreme bottleneck discards fine-grained semantic distinctions needed to discriminate visually similar objects. Our principal feature compression retains 48 components capturing approximately 79\% of total variance, achieving 54.41\% mIoU---surpassing the autoencoder by 17.51 percentage points---at only 0.8 minutes, roughly $3.5\times$ faster. The higher target dimensionality preserves inter-class separability of CLIP features, and the closed-form solution eliminates iterative training overhead, making compression a lightweight preprocessing step.
+
+
+% -----------------------------------------------------------------
+%  4.3.3  Sensitivity to PCA Target Dimension
+% -----------------------------------------------------------------
+\subsubsection{Sensitivity to Principal Feature Compression Target Dimension}
+\label{sec:abl_dim}
+
+To justify the default $d{=}48$, we sweep $d$ from 3 to 128 over ten values: $d \in \{3, 8, 16, 32, 48, 64, 80, 96, 112, 128\}$. Table~\ref{tab:pca_dim} and Figure~\ref{fig:pca_dim} present the results; the time column here measures the full reconstruction pipeline, and we additionally report the cumulative explained variance ratio. In the low-dimension regime ($d \le 16$), mIoU rises steeply from 17.69\% at $d{=}3$ to 43.39\% at $d{=}16$ as additional components recover semantic structure, with the variance ratio growing from 25.5\% to 57.7\%. In the plateau regime ($32 \le d \le 96$), performance saturates: mIoU gains only 2.03 points from $d{=}32$ (48.58\%) to the peak at $d{=}64$ (50.61\%), despite the variance ratio reaching 90.3\% at $d{=}96$---the additional variance beyond roughly 72\% predominantly encodes intra-class variability rather than inter-class discriminative information. Beyond $d{=}96$, mIoU declines to 49.88\% at $d{=}112$, indicating that high-order components may inject noise; at $d{=}128$ the pipeline triggers OOM. On the efficiency side, total time grows from 38.9\,s ($d{=}3$) to 68.3\,s ($d{=}112$), accelerating at higher dimensions: the increment from $d{=}48$ to $d{=}112$ (24.4\,s) far exceeds that from $d{=}3$ to $d{=}48$ (5.0\,s). We therefore adopt $d{=}48$: it reaches 50.40\% mIoU---within 0.21 points of the peak---at 43.9\,s total cost, rising to 54.41\% with smoothing, providing a favorable balance of accuracy, efficiency, and memory headroom.
+
+
+% =================================================================
+%  4.4  Analysis on Input View Count
+% =================================================================
+\subsection{Analysis on Input View Count}
+\label{sec:exp_views}
+
+%% ----- Placeholder table -----
+% \begin{table}[t]
+%   \caption{Effect of input view count on CLIP lifting (LERF dataset).}
+%   \label{tab:views}
+%   \centering
+%   \small
+%   \begin{tabular}{l ccccccc}
+%     \toprule
+%     $N$ & 5 & 10 & 15 & 20 & 30 & 50 & 100 \\
+%     \midrule
+%     mIoU & XX.X & XX.X & XX.X & 54.41 & XX.X & XX.X & XX.X \\
+%     Time & XX.X & XX.X & XX.X & 0.80  & XX.X & XX.X & XX.X \\
+%     \bottomrule
+%   \end{tabular}
+% \end{table}
+
+Our framework defaults to ${\sim}20$ sparse input views. To validate this choice and verify applicability under dense-view settings, we vary the number of input views on the LERF dataset using the CLIP lifting pipeline.
+
+%% TODO: fill in once data are available. Suggested structure:
+%%
+%% Table~\ref{tab:views} shows that performance improves rapidly from
+%% $N{=}5$ to $N{=}20$, but the marginal gain diminishes beyond 20 views:
+%% increasing to $N{=}50$ yields only XX.X additional mIoU points while
+%% roughly doubling the processing time.
+%% At $N{=}100$, our method achieves XX.X\% mIoU, confirming that the
+%% framework remains applicable under dense-view settings, though with
+%% diminishing returns.
+%% These results support the use of ${\sim}20$ views as a favorable
+%% accuracy--efficiency trade-off.
+
+\noindent\textit{(To be completed with experimental data.)}

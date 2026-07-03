@@ -311,6 +311,11 @@ def process_single_dataset(
     images = load_and_preprocess_images(all_img_paths, mode=preprocess_mode).to(device)
     num_frames, _, height, width = images.shape
 
+    patch_width = width // 14
+    patch_height = height // 14
+    model.update_patch_dimensions(patch_width, patch_height)
+    print(f"Patch dimensions: {patch_width}x{patch_height} (image {width}x{height})")
+
     query_points = None
     if track:
         qp = generate_grid_points(width, height, step=grid_step).to(device)

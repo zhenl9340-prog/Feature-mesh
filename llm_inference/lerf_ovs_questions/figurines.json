@@ -1,0 +1,10 @@
+[
+  {"question": "What objects can you see in the scene?"},
+  {"question": "How many figurines are there?"},
+  {"question": "What colors are the figurines?"},
+  {"question": "What is the figurines placed on?"},
+  {"question": "Are there any animals among the figurines?"},
+  {"question": "What is the overall style of the figurines?"},
+  {"question": "Is there anything behind the figurines?"},
+  {"question": "What is the dominant color in this scene?"}
+]

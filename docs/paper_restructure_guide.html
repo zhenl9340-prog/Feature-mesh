@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>论文重构指南 — Semantic Mesh Reconstruction</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #232733;
+    --border: #2e3343;
+    --text: #e1e4ed;
+    --text-muted: #8b90a0;
+    --accent: #6c8aff;
+    --accent-glow: rgba(108,138,255,0.15);
+    --green: #4ade80;
+    --green-bg: rgba(74,222,128,0.08);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251,191,36,0.08);
+    --red: #f87171;
+    --red-bg: rgba(248,113,113,0.08);
+    --purple: #c084fc;
+    --purple-bg: rgba(192,132,252,0.08);
+    --cyan: #22d3ee;
+    --cyan-bg: rgba(34,211,238,0.08);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.8;
+    overflow-x: hidden;
+  }
+
+  .hero {
+    position: relative;
+    padding: 60px 24px 48px;
+    text-align: center;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: '';
+    position: absolute;
+    top: -120px; left: 50%; transform: translateX(-50%);
+    width: 600px; height: 600px;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
+    pointer-events: none;
+  }
+  .hero h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    margin-bottom: 12px;
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .hero p { color: var(--text-muted); font-size: 1.05rem; max-width: 720px; margin: 0 auto; }
+
+  .container { max-width: 960px; margin: 0 auto; padding: 0 20px 80px; }
+
+  .nav-bar {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(15,17,23,0.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    overflow-x: auto;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nav-bar::-webkit-scrollbar { height: 0; }
+  .nav-inner { max-width: 960px; margin: 0 auto; display: flex; gap: 4px; padding: 8px 0; }
+  .nav-btn {
+    background: none; border: none; color: var(--text-muted);
+    font-size: 0.82rem; padding: 6px 14px; border-radius: 6px;
+    cursor: pointer; transition: all .2s; flex-shrink: 0;
+  }
+  .nav-btn:hover { background: var(--surface); color: var(--text); }
+  .nav-btn.active { background: var(--accent); color: #fff; }
+
+  .story-flow {
+    display: flex; flex-direction: column; gap: 0;
+    margin: 36px 0 48px;
+    position: relative;
+  }
+  .story-flow::before {
+    content: '';
+    position: absolute;
+    left: 24px; top: 0; bottom: 0;
+    width: 2px;
+    background: linear-gradient(to bottom, var(--accent), var(--cyan), var(--green));
+    border-radius: 1px;
+  }
+  .flow-step {
+    display: flex; align-items: flex-start; gap: 20px;
+    padding: 16px 0;
+    position: relative;
+  }
+  .flow-dot {
+    width: 12px; height: 12px; flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 3px solid var(--bg);
+    margin-top: 6px;
+    margin-left: 19px;
+    position: relative; z-index: 1;
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .flow-dot.cyan { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+  .flow-dot.green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .flow-dot.amber { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .flow-content { flex: 1; }
+  .flow-label { font-weight: 600; font-size: 0.95rem; margin-bottom: 2px; }
+  .flow-desc { font-size: 0.85rem; color: var(--text-muted); }
+
+  .section {
+    margin-top: 40px;
+    scroll-margin-top: 64px;
+  }
+  .section-header {
+    display: flex; align-items: center; gap: 12px;
+    margin-bottom: 20px;
+  }
+  .section-num {
+    width: 36px; height: 36px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 0.9rem;
+    background: var(--accent-glow); color: var(--accent);
+    border: 1px solid rgba(108,138,255,0.25);
+    flex-shrink: 0;
+  }
+  .section-title { font-size: 1.25rem; font-weight: 700; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 12px;
+    transition: border-color .2s;
+  }
+  .card:hover { border-color: rgba(108,138,255,0.3); }
+  .card-head {
+    display: flex; align-items: center; gap: 12px;
+    padding: 16px 20px;
+    cursor: pointer;
+    user-select: none;
+    transition: background .15s;
+  }
+  .card-head:hover { background: var(--surface2); }
+  .card-icon {
+    width: 28px; height: 28px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.8rem; flex-shrink: 0;
+  }
+  .card-icon.current { background: var(--red-bg); color: var(--red); }
+  .card-icon.suggest { background: var(--green-bg); color: var(--green); }
+  .card-icon.warn { background: var(--amber-bg); color: var(--amber); }
+  .card-icon.info { background: var(--cyan-bg); color: var(--cyan); }
+  .card-label { flex: 1; font-weight: 600; font-size: 0.92rem; }
+  .card-badge {
+    font-size: 0.7rem; padding: 3px 10px; border-radius: 20px;
+    font-weight: 600; letter-spacing: 0.3px; flex-shrink: 0;
+  }
+  .badge-p0 { background: rgba(248,113,113,0.15); color: var(--red); }
+  .badge-p1 { background: rgba(251,191,36,0.15); color: var(--amber); }
+  .badge-p2 { background: rgba(74,222,128,0.15); color: var(--green); }
+  .badge-big { background: rgba(248,113,113,0.12); color: var(--red); }
+  .badge-mid { background: rgba(251,191,36,0.12); color: var(--amber); }
+  .badge-small { background: rgba(74,222,128,0.12); color: var(--green); }
+  .chevron {
+    width: 20px; height: 20px; flex-shrink: 0;
+    transition: transform .25s;
+    color: var(--text-muted);
+  }
+  .card.open .chevron { transform: rotate(90deg); }
+  .card-body {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height .35s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .card.open .card-body { max-height: 5000px; }
+  .card-inner { padding: 0 20px 20px; }
+
+  .sub-block {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border-radius: 8px;
+    border-left: 3px solid var(--border);
+  }
+  .sub-block.current { background: var(--red-bg); border-left-color: var(--red); }
+  .sub-block.suggest { background: var(--green-bg); border-left-color: var(--green); }
+  .sub-block.warn { background: var(--amber-bg); border-left-color: var(--amber); }
+  .sub-block.info { background: var(--cyan-bg); border-left-color: var(--cyan); }
+  .sub-block h4 {
+    font-size: 0.82rem;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    font-weight: 700;
+  }
+  .sub-block.current h4 { color: var(--red); }
+  .sub-block.suggest h4 { color: var(--green); }
+  .sub-block.warn h4 { color: var(--amber); }
+  .sub-block.info h4 { color: var(--cyan); }
+  .sub-block p, .sub-block li { font-size: 0.88rem; color: var(--text); line-height: 1.85; }
+  .sub-block ul { padding-left: 18px; }
+  .sub-block li { margin-bottom: 4px; }
+
+  .struct-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin: 12px 0;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    font-size: 0.82rem;
+    line-height: 1.8;
+    overflow-x: auto;
+    white-space: pre;
+    color: var(--text-muted);
+  }
+  .struct-box .hl { color: var(--accent); }
+  .struct-box .hl2 { color: var(--cyan); }
+  .struct-box .hl3 { color: var(--green); }
+  .struct-box .hl4 { color: var(--purple); }
+  .struct-box .hl5 { color: var(--amber); }
+
+  .cmp-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 0.85rem;
+  }
+  .cmp-table th, .cmp-table td {
+    padding: 10px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  .cmp-table th {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    letter-spacing: 0.6px;
+    font-weight: 600;
+  }
+  .cmp-table tr:last-child td { border-bottom: none; }
+
+  .diagram-box {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px 24px;
+    margin: 16px 0;
+    overflow-x: auto;
+  }
+  .d-box {
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .d-shared { background: rgba(108,138,255,0.15); color: var(--accent); border: 1px solid rgba(108,138,255,0.3); }
+  .d-clip { background: rgba(248,113,113,0.12); color: var(--red); border: 1px solid rgba(248,113,113,0.25); }
+  .d-sam { background: rgba(74,222,128,0.12); color: var(--green); border: 1px solid rgba(74,222,128,0.25); }
+  .d-llava { background: rgba(192,132,252,0.12); color: var(--purple); border: 1px solid rgba(192,132,252,0.25); }
+  .d-arrow { color: var(--text-muted); font-size: 1.2rem; flex-shrink: 0; }
+
+  .priority-grid {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 16px 0;
+    font-size: 0.85rem;
+  }
+  .pg-cell {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center;
+  }
+  .pg-head {
+    background: var(--surface2);
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+  }
+  .pg-cell:nth-last-child(-n+4) { border-bottom: none; }
+  .pg-pri { font-weight: 700; }
+  .pg-pri.p0 { color: var(--red); }
+  .pg-pri.p1 { color: var(--amber); }
+  .pg-pri.p2 { color: var(--green); }
+
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tab-btn {
+    background: var(--surface2); border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 0.82rem;
+    padding: 7px 16px; border-radius: 8px;
+    cursor: pointer; transition: all .2s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .contrib-list {
+    counter-reset: contrib;
+    display: flex; flex-direction: column; gap: 10px;
+    margin: 12px 0;
+  }
+  .contrib-item {
+    counter-increment: contrib;
+    display: flex; gap: 14px;
+    padding: 14px 16px;
+    background: var(--surface2);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .contrib-item::before {
+    content: counter(contrib);
+    width: 26px; height: 26px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 50%;
+    background: var(--accent-glow);
+    color: var(--accent);
+    font-weight: 700; font-size: 0.82rem;
+    margin-top: 1px;
+  }
+  .contrib-item p { font-size: 0.88rem; line-height: 1.8; }
+
+  .toggle-all {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text-muted); padding: 6px 14px; border-radius: 8px;
+    cursor: pointer; font-size: 0.82rem; margin-bottom: 16px;
+    transition: all .2s;
+  }
+  .toggle-all:hover { color: var(--text); border-color: var(--accent); }
+
+  .checklist { list-style: none; padding: 0; }
+  .checklist li {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 8px 0;
+    font-size: 0.88rem;
+    border-bottom: 1px solid rgba(46,51,67,0.5);
+  }
+  .checklist li:last-child { border-bottom: none; }
+  .check-box {
+    width: 20px; height: 20px; flex-shrink: 0;
+    border: 2px solid var(--border);
+    border-radius: 5px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: all .2s;
+    margin-top: 2px;
+  }
+  .check-box:hover { border-color: var(--accent); }
+  .check-box.checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .check-box.checked::after {
+    content: '';
+    width: 6px; height: 10px;
+    border: solid #fff; border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    margin-top: -2px;
+  }
+  .check-text.done { text-decoration: line-through; color: var(--text-muted); }
+
+  .progress-wrap { margin: 16px 0 24px; }
+  .progress-label {
+    display: flex; justify-content: space-between;
+    font-size: 0.78rem; color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+  .progress-bar {
+    width: 100%; height: 6px;
+    background: var(--surface2);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--cyan));
+    border-radius: 3px;
+    transition: width .4s ease;
+  }
+
+  .highlight-box {
+    background: linear-gradient(135deg, rgba(108,138,255,0.08), rgba(34,211,238,0.08));
+    border: 1px solid rgba(108,138,255,0.2);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin: 16px 0;
+  }
+  .highlight-box h4 {
+    color: var(--accent);
+    font-size: 0.9rem;
+    margin-bottom: 8px;
+  }
+  .highlight-box p { font-size: 0.88rem; line-height: 1.8; }
+
+  @media (max-width: 640px) {
+    .hero h1 { font-size: 1.5rem; }
+    .hero p { font-size: 0.92rem; }
+    .container { padding: 0 12px 60px; }
+    .nav-inner { gap: 2px; }
+    .nav-btn { font-size: 0.75rem; padding: 5px 10px; }
+    .priority-grid { font-size: 0.78rem; }
+    .pg-cell { padding: 8px 10px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Hero -->
+<div class="hero">
+  <h1>Semantic Mesh Reconstruction</h1>
+  <p>论文重构指南：从 CLIP 单线叙事到通用稀疏视角 2D-to-3D Lifting 框架</p>
+</div>
+
+<!-- Sticky Nav -->
+<div class="nav-bar">
+  <div class="nav-inner">
+    <button class="nav-btn active" onclick="scrollToSection('overview')">现状诊断</button>
+    <button class="nav-btn" onclick="scrollToSection('storyline')">新故事线</button>
+    <button class="nav-btn" onclick="scrollToSection('title')">1. 标题</button>
+    <button class="nav-btn" onclick="scrollToSection('abstract')">2. 摘要</button>
+    <button class="nav-btn" onclick="scrollToSection('intro')">3. 引言</button>
+    <button class="nav-btn" onclick="scrollToSection('related')">4. 相关工作</button>
+    <button class="nav-btn" onclick="scrollToSection('method')">5. 方法</button>
+    <button class="nav-btn" onclick="scrollToSection('figure')">6. 总览图</button>
+    <button class="nav-btn" onclick="scrollToSection('experiments')">7. 实验</button>
+    <button class="nav-btn" onclick="scrollToSection('conclusion')">8. 结论</button>
+    <button class="nav-btn" onclick="scrollToSection('cautions')">9. 注意事项</button>
+    <button class="nav-btn" onclick="scrollToSection('priority')">优先级</button>
+    <button class="nav-btn" onclick="scrollToSection('checklist')">清单</button>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- ======== 现状诊断 ======== -->
+  <div class="section" id="overview">
+    <div class="section-header">
+      <div class="section-num" style="background:var(--cyan-bg);color:var(--cyan);border-color:rgba(34,211,238,0.25);">i</div>
+      <div class="section-title">现状诊断</div>
+    </div>
+
+    <div class="card open">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">当前论文叙事的问题</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block current">
+            <h4>核心问题</h4>
+            <ul>
+              <li>Method (Sec. 3) 完全围绕 CLIP 展开 &mdash; 公式、特征维度、推理协议都绑定了 CLIP</li>
+              <li>SAM lifting 被放在 Sec. 4.4 Extension Experiment，仅作为"泛化性验证"</li>
+              <li>Title / Abstract / Conclusion 都以 "open-vocabulary 3D segmentation" 为核心叙事</li>
+              <li>加入 LLaVA 后若继续以 CLIP 为主线，只能作为又一个 extension，变成"一个方法 + 两个附录"</li>
+              <li><strong>缺失关键卖点：</strong>没有在开篇就 claim 我们的方法可以应对 sparse view 这一核心优势</li>
+            </ul>
+          </div>
+          <div class="sub-block suggest">
+            <h4>解决方向</h4>
+            <p>提升抽象层次 &mdash; 将<strong>框架本身</strong>作为 contribution，以 CLIP / SAM / LLaVA 作为三个对等的实例化。同时将 <strong>"sparse-view"</strong> 作为贯穿全文的核心优势点，强调我们只需约 20 帧即可完成高质量的 2D-to-3D lifting，而现有方法依赖 dense view。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card open">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon info">&gt;</div>
+        <span class="card-label">本次更新的三个关键变化</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="highlight-box">
+            <h4>变化 1：统一使用 VGGT (~20帧)</h4>
+            <p>三个 pipeline（CLIP / SAM / LLaVA）全部使用原版 VGGT，统一处理约 20 帧稀疏视角。去掉 FastVGGT，消除框架内的不一致性。LLaVA 用 20 帧同样足够重建场景并实现 VQA。</p>
+          </div>
+          <div class="highlight-box">
+            <h4>变化 2：Sparse View 作为核心卖点前置</h4>
+            <p>在论文开篇（Introduction 第一段）就明确 claim：现有方法依赖 dense view（数百帧），在 sparse view 设置下效果大幅下降；而我们的方法仅需约 20 帧稀疏视角就能实现高质量的 2D-to-3D lifting。这是贯穿全文的核心优势。</p>
+          </div>
+          <div class="highlight-box">
+            <h4>变化 3：Dense View 作为补充实验</h4>
+            <p>在实验部分末尾补充 dense view 的实验结果，证明框架在 dense view 设置下同样适用，进一步展示通用性。但主线叙事始终以 sparse view 为核心。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 新故事线 ======== -->
+  <div class="section" id="storyline">
+    <div class="section-header">
+      <div class="section-num" style="background:var(--green-bg);color:var(--green);border-color:rgba(74,222,128,0.25);">&#10003;</div>
+      <div class="section-title">新故事线：通用稀疏视角 2D-to-3D Lifting 框架</div>
+    </div>
+
+    <div class="story-flow">
+      <div class="flow-step">
+        <div class="flow-dot"></div>
+        <div class="flow-content">
+          <div class="flow-label">观察</div>
+          <div class="flow-desc">2D 大模型（CLIP / SAM / LLaVA）各自强大，但都缺乏 3D 理解能力</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot"></div>
+        <div class="flow-content">
+          <div class="flow-label">现有方法的痛点</div>
+          <div class="flow-desc">现有 lifting 方法<strong>依赖 dense view</strong>（数百帧输入），在 sparse view 下效果显著下降；且每种 2D 模型需要独立设计 pipeline，缺乏统一框架</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot amber"></div>
+        <div class="flow-content">
+          <div class="flow-label">共性挑战</div>
+          <div class="flow-desc">(1) 高维特征的存储与融合 &nbsp; (2) 稀疏视角下的多视角一致性 &nbsp; (3) 重建效率</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot cyan"></div>
+        <div class="flow-content">
+          <div class="flow-label">核心洞察</div>
+          <div class="flow-desc">VGGT 提供的 feed-forward 几何先验 + mesh 表示的显式 2D-3D 对应关系，使得仅用 ~20 帧就能实现通用的 feature lifting</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot cyan"></div>
+        <div class="flow-content">
+          <div class="flow-label">框架设计</div>
+          <div class="flow-desc">VGGT (~20帧) &rarr; TSDF Fusion &rarr; Base Mesh &rarr; 可插拔 2D 特征提取 &rarr; 特征压缩 &rarr; 多视角 Mesh Fusion &rarr; 后处理</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot green"></div>
+        <div class="flow-content">
+          <div class="flow-label">三种实例化</div>
+          <div class="flow-desc">CLIP lifting (开放词汇分割) &bull; SAM lifting (实例分割) &bull; LLaVA lifting (3D VQA)</div>
+        </div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-dot green"></div>
+        <div class="flow-content">
+          <div class="flow-label">结论</div>
+          <div class="flow-desc">一个框架，~20 帧稀疏视角，三种任务，均超越各自 SOTA baseline；补充实验证明 dense view 同样适用</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 1. 标题 ======== -->
+  <div class="section" id="title">
+    <div class="section-header">
+      <div class="section-num">1</div>
+      <div class="section-title">标题</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">当前标题 vs. 建议标题</span>
+        <span class="card-badge badge-p2">P2</span>
+        <span class="card-badge badge-small">改动小</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block current">
+            <h4>当前标题</h4>
+            <p>"Semantic Mesh Reconstruction for Open-Vocabulary 3D Segmentation within One Minute"</p>
+            <p style="margin-top:6px;color:var(--text-muted);font-size:0.84rem;">锁定在 open-vocabulary segmentation，无法涵盖 SAM（实例分割）和 LLaVA（VQA）。也没有突出 sparse view 优势。</p>
+          </div>
+          <div class="sub-block suggest">
+            <h4>建议方案</h4>
+            <ul>
+              <li><strong>方案 A：</strong>"Semantic Mesh Reconstruction: Lifting 2D Foundation Models to 3D from Sparse Views"</li>
+              <li><strong>方案 B：</strong>"Lifting 2D Foundation Models to 3D via Sparse-View Semantic Mesh Reconstruction"</li>
+              <li><strong>方案 C：</strong>"Semantic Mesh Reconstruction for Efficient 3D Scene Understanding from Sparse Views"</li>
+            </ul>
+            <p style="margin-top:8px;font-size:0.84rem;">保留 "Semantic Mesh" 核心概念；去掉 "Open-Vocabulary" 和 "One Minute" 限定；加入 "Sparse Views" 突出核心卖点。效率优势在摘要中强调。</p>
+          </div>
+          <div class="sub-block warn">
+            <h4>注意</h4>
+            <p>改标题是最敏感的改动。如果已经有 reviewer 认识了这个标题，大幅改动可能需要在 rebuttal 中说明理由。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 2. 摘要 ======== -->
+  <div class="section" id="abstract">
+    <div class="section-header">
+      <div class="section-num">2</div>
+      <div class="section-title">摘要 (Abstract)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon suggest">&#10003;</div>
+        <span class="card-label">重构摘要</span>
+        <span class="card-badge badge-p1">P1</span>
+        <span class="card-badge badge-small">改动小</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block info">
+            <h4>新结构</h4>
+            <ul>
+              <li><strong>第 1-2 句：</strong>指出多种 2D 大模型都需要 lifting 到 3D；现有方法依赖 dense view，在 sparse view 下表现不佳</li>
+              <li><strong>中段：</strong>提出<em>统一的 mesh-based lifting 框架</em>，核心设计：VGGT 几何重建 + 可插拔特征提取 + 压缩 + mesh fusion + 平滑。强调<strong>仅需 ~20 帧</strong></li>
+              <li><strong>后段：</strong>三种实例化 &mdash; CLIP lifting (开放词汇分割)、SAM lifting (实例分割)、LLaVA lifting (3D VQA)</li>
+              <li><strong>结尾：</strong>三种任务统一的效率和性能总结</li>
+            </ul>
+          </div>
+          <div class="sub-block warn">
+            <h4>注意</h4>
+            <p>摘要不宜过长。三个 pipeline 点到即止，不展开细节。"~20 帧" 和 "sparse view" 需要在摘要中明确提及。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 3. 引言 ======== -->
+  <div class="section" id="intro">
+    <div class="section-header">
+      <div class="section-num">3</div>
+      <div class="section-title">引言 (Sec. 1)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">重构引言结构</span>
+        <span class="card-badge badge-p0">P0</span>
+        <span class="card-badge badge-mid">改动中</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block current">
+            <h4>当前流程</h4>
+            <p>问题定义 (open-vocab 3D seg) &rarr; 现有方法局限 &rarr; 我们的 CLIP lifting 方案 &rarr; Contributions (3点，全围绕 CLIP)</p>
+          </div>
+
+          <div class="sub-block suggest">
+            <h4>第 1 段 &mdash; 扩展问题定义 + 前置 Sparse View</h4>
+            <p>从 "open-vocabulary 3D segmentation" 扩展为 "将 2D 大模型的能力迁移到 3D"。列举 CLIP &rarr; 开放词汇、SAM &rarr; 实例分割、LLaVA &rarr; 3D VQA 等多种需求。<strong>在第一段末尾就 claim</strong>：现有方法普遍依赖 dense view 输入（数百帧），在实际应用中获取成本高、处理时间长，而 sparse view 设置更符合实际需求但现有方法效果不足。</p>
+          </div>
+
+          <div class="sub-block suggest">
+            <h4>第 2-3 段 &mdash; 拓宽批判 + 强调 Dense View 依赖</h4>
+            <p>保留对 3DGS-based 方法的批判（缺乏显式 2D-3D 对应、per-scene 优化慢），但新增一个关键批判维度：<strong>这些方法都依赖大量输入视角</strong>。NeRF/3DGS 需要数百帧进行训练；基于投影的方法在 sparse view 下产生大量遮挡和空洞。同时强调现有方法是 model-specific 的，缺乏统一框架。</p>
+          </div>
+
+          <div class="sub-block suggest">
+            <h4>第 4 段 &mdash; 我们的方案</h4>
+            <p>核心洞察：<strong>VGGT 作为 feed-forward 几何基础模型</strong>，仅需 ~20 帧稀疏视角即可预测可靠的相机参数和深度；结合 mesh 表示提供的显式 2D-3D 对应，TSDF fusion 可以作为<strong>通用的 feature lifting 引擎</strong>，与具体的 2D 模型解耦。</p>
+          </div>
+
+          <div class="sub-block info">
+            <h4>重写 Contributions</h4>
+            <div class="contrib-list">
+              <div class="contrib-item">
+                <p>我们提出了一个通用的 mesh-based 2D-to-3D lifting 框架，通过解耦几何重建与语义特征 lifting，支持在<strong>仅 ~20 帧稀疏视角</strong>下将任意 2D 大模型的特征 lift 到显式 3D mesh 上。</p>
+              </div>
+              <div class="contrib-item">
+                <p>我们设计了高效的特征压缩 + 多视角 mesh fusion + mesh-based 平滑的技术栈，在框架内实现了 CLIP / SAM / LLaVA 三种模型的 lifting，覆盖开放词汇分割、实例分割和 3D VQA 三种下游任务。</p>
+              </div>
+              <div class="contrib-item">
+                <p>大量实验表明，三种实例化在 sparse view 设置下均达到或超过各自 SOTA baseline，重建效率提升 1-2 个数量级；补充实验进一步验证了框架在 dense view 下的适用性。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 4. 相关工作 ======== -->
+  <div class="section" id="related">
+    <div class="section-header">
+      <div class="section-num">4</div>
+      <div class="section-title">相关工作 (Sec. 2)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon suggest">&#10003;</div>
+        <span class="card-label">扩展与重构</span>
+        <span class="card-badge badge-p1">P1</span>
+        <span class="card-badge badge-mid">改动中</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <table class="cmp-table">
+            <thead>
+              <tr><th>子节</th><th>当前内容</th><th>建议修改</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>3D 重建</td>
+                <td>NeRF, 3DGS, VGGT</td>
+                <td>基本保留；<strong>强调 sparse view 重建</strong>的挑战和 feed-forward 模型（VGGT、DUSt3R、MASt3R）在此设置下的优势</td>
+              </tr>
+              <tr>
+                <td>开放词汇 3D 理解</td>
+                <td>仅 CLIP-based 方法</td>
+                <td>拓宽为<strong>"基于大模型的 3D 场景理解"</strong>；加入 3D VQA 工作（SplatTalk、3D-LLM、LEO）和 SAM-based 3D 实例分割（SA3D、SAM3D、Gaussian Grouping）</td>
+              </tr>
+              <tr>
+                <td>2D 特征 Lift 到 3D</td>
+                <td>聚焦 CLIP 特征</td>
+                <td>保留但强调现有方法是 model-specific 的，且<strong>都假设 dense view 输入</strong>，缺乏统一的 sparse-view 框架</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="sub-block warn">
+            <h4>注意</h4>
+            <ul>
+              <li>LLaVA/VQA 方向的相关工作<strong>必须加入</strong>，否则 reviewer 会质疑你对该领域的了解</li>
+              <li>Sparse-view 重建的相关工作也应简要覆盖，为你的核心 claim 提供背景</li>
+              <li>扩展要适度，不要让 Related Work 膨胀过多</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 5. 方法 ======== -->
+  <div class="section" id="method">
+    <div class="section-header">
+      <div class="section-num">5</div>
+      <div class="section-title">方法 (Sec. 3) &mdash; 改动最大</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">结构对比</span>
+        <span class="card-badge badge-p0">P0</span>
+        <span class="card-badge badge-big">改动大</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab(this,'method-tabs','tab-current')">当前结构</button>
+            <button class="tab-btn" onclick="switchTab(this,'method-tabs','tab-new')">建议结构</button>
+          </div>
+          <div id="method-tabs">
+            <div class="tab-panel active" id="tab-current">
+              <div class="struct-box"><span class="hl">3. Method</span>
+  <span class="hl2">3.1</span> Semantic Mesh Definition
+  <span class="hl2">3.2</span> Basic Properties Reconstruction (VGGT + TSDF)
+  <span class="hl2">3.3</span> Mesh-Based <span class="hl5">Language</span> Feature Lifting     <span style="color:var(--red);">&larr; CLIP 专属</span>
+      3.3.1 Principal <span class="hl5">Language</span> Feature Compression
+      3.3.2 Multi-View Mesh Feature Fusion
+      3.3.3 Mesh-Based Feature Smoothing
+  <span class="hl2">3.4</span> Inference                               <span style="color:var(--red);">&larr; CLIP 专属</span></div>
+            </div>
+            <div class="tab-panel" id="tab-new">
+              <div class="struct-box"><span class="hl">3. Method</span>
+  <span class="hl2">3.1</span> 框架总览                                <span class="hl3">&larr; 新增：抽象描述 + 总览图</span>
+       强调 sparse view (~20帧) + 统一 VGGT + 可插拔设计
+  <span class="hl2">3.2</span> 几何重建 (共享模块)                     <span class="hl3">&larr; 统一 VGGT</span>
+       VGGT (~20帧) &rarr; depth, pose, intrinsic
+       TSDF fusion + Marching Cubes &rarr; base mesh
+       <span class="hl5">注：不再区分 VGGT / FastVGGT，统一使用 VGGT</span>
+  <span class="hl2">3.3</span> 特征 Lifting 引擎 (共享核心 + 可插拔组件) <span class="hl3">&larr; 泛化</span>
+      3.3.1 特征压缩
+            <span class="hl4">CLIP:</span>  object-level PCA (512D &rarr; 48D)
+            <span class="hl4">LLaVA:</span> dense patch PCA (方向 + norm 分离)
+            <span class="hl4">SAM:</span>   one-hot 编码
+      3.3.2 多视角 Mesh 特征融合
+            公式 (5) 泛化：f = "任意 2D 特征"
+      3.3.3 Mesh-Based 特征平滑
+            连续特征 (CLIP, LLaVA): 双边拉普拉斯平滑
+            离散特征 (SAM one-hot): argmax 投票
+  <span class="hl2">3.4</span> 任务特化实例化                          <span class="hl3">&larr; 新增</span>
+      <span class="hl4">3.4.1</span> CLIP Lifting: 开放词汇分割
+            MaskCLIP + MobileSAMv2 &rarr; PCA &rarr; text-feature 相关性
+      <span class="hl4">3.4.2</span> SAM Lifting: 实例分割
+            DEVA + SAM &rarr; one-hot &rarr; argmax 投票
+      <span class="hl4">3.4.3</span> LLaVA Lifting: 3D VQA
+            SplatTalk/LLaVA-OV &rarr; dir-norm PCA &rarr; 熵选择 + LLaVA 生成</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon info">&gt;</div>
+        <span class="card-label">关键修改细节</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block suggest">
+            <h4>统一几何 Backbone</h4>
+            <p>三个 pipeline 全部使用 VGGT (~20帧)。去掉 FastVGGT 的讨论。在 Sec. 3.2 中说明选择 ~20 帧 sparse view 的原因：VGGT 的 feed-forward 架构可以在极少帧数下就提供可靠的几何先验，这是框架能够在 sparse view 下工作的基础。</p>
+          </div>
+          <div class="sub-block suggest">
+            <h4>提升抽象层次</h4>
+            <p>Sec. 3.3 从 "Language Feature Lifting" 重命名为 "Feature Lifting Engine"。公式中的 <code>f<sub>v</sub></code> 不再限定为 CLIP 特征，而是泛化为任意 2D 特征。</p>
+          </div>
+          <div class="sub-block suggest">
+            <h4>明确共享 vs. 特化</h4>
+            <p>清楚区分框架中的共享部分（几何重建、融合公式、平滑）和可插拔部分（2D 模型、压缩策略、推理协议）。</p>
+          </div>
+          <div class="sub-block info">
+            <h4>符号统一</h4>
+            <p>用 <code>&phi;</code> 表示通用 2D 特征提取器，<code>&psi;</code> 表示压缩算子，在各实例化中分别代入具体模型。</p>
+          </div>
+          <div class="sub-block warn">
+            <h4>语义 Mesh 定义 (原 3.1)</h4>
+            <p>需泛化：当前 <code>f<sub>v</sub></code> 定义为 "language feature"，新定义应改为 "task-specific semantic feature"，并说明不同任务下的具体形式。</p>
+          </div>
+          <div class="sub-block warn">
+            <h4>LLaVA 方向-范数分离</h4>
+            <p>这是一个非平凡的技术设计。在 Sec. 3.4.3 中需清楚解释动机：直接对 LLaVA feature 做 PCA 会丢失 norm 信息，而 norm 携带了 attention/saliency 信号，需单独保留。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 6. 总览图 ======== -->
+  <div class="section" id="figure">
+    <div class="section-header">
+      <div class="section-num">6</div>
+      <div class="section-title">Figure 1 (总览图) &mdash; 必须重绘</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">当前图 vs. 建议图</span>
+        <span class="card-badge badge-p0">P0</span>
+        <span class="card-badge badge-big">改动大</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block current">
+            <h4>当前</h4>
+            <p>仅展示 CLIP 分支：Basic Properties Reconstruction + Mesh-Based Language Feature Lifting + Inference</p>
+          </div>
+
+          <div class="sub-block suggest">
+            <h4>建议：统一 VGGT + 三分支框架图</h4>
+            <p>强调输入为 <strong>~20 帧稀疏视角</strong>，所有 pipeline 共享同一个 VGGT 几何 backbone。</p>
+          </div>
+
+          <div class="diagram-box">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:720px;justify-content:center;">
+              <div class="d-box d-shared" style="line-height:1.4;">Sparse Views<br><span style="font-size:0.7rem;opacity:0.7;">(~20 帧)</span></div>
+              <div class="d-arrow">&rarr;</div>
+              <div class="d-box d-shared">VGGT<br><span style="font-size:0.7rem;opacity:0.7;">统一 Backbone</span></div>
+              <div class="d-arrow">&rarr;</div>
+              <div class="d-box d-shared">TSDF<br>Base Mesh</div>
+              <div class="d-arrow">&rarr;</div>
+              <div style="display:flex;flex-direction:column;gap:6px;padding:8px 0;border-left:2px solid var(--text-muted);border-right:2px solid var(--text-muted);padding-left:12px;padding-right:12px;">
+                <div class="d-box d-clip">CLIP &rarr; PCA</div>
+                <div class="d-box d-sam">SAM &rarr; One-hot</div>
+                <div class="d-box d-llava">LLaVA &rarr; Dir+Norm PCA</div>
+                <div style="text-align:center;font-size:0.7rem;color:var(--text-muted);margin-top:2px;">可插拔 2D 模型</div>
+              </div>
+              <div class="d-arrow">&rarr;</div>
+              <div class="d-box d-shared">Mesh<br>Fusion</div>
+              <div class="d-arrow">&rarr;</div>
+              <div class="d-box d-shared">平滑</div>
+              <div class="d-arrow">&rarr;</div>
+              <div class="d-box d-shared" style="background:rgba(34,211,238,0.12);color:var(--cyan);border-color:rgba(34,211,238,0.3);">语义<br>Mesh</div>
+            </div>
+          </div>
+
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-top:12px;">左侧：统一的稀疏视角输入 + VGGT + TSDF 几何重建。中间：三个可替换的 2D 模型分支。右侧：共享的 fusion + 平滑。一张图传达 sparse view + 框架通用性。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 7. 实验 ======== -->
+  <div class="section" id="experiments">
+    <div class="section-header">
+      <div class="section-num">7</div>
+      <div class="section-title">实验 (Sec. 4)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon current">!</div>
+        <span class="card-label">当前结构</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="struct-box"><span class="hl5">4.1</span> Settings                 <span style="color:var(--red);">(仅 CLIP)</span>
+<span class="hl5">4.2</span> Main Results              <span style="color:var(--red);">(CLIP: LERF + 3D-OVS)</span>
+<span class="hl5">4.3</span> Ablation Study            <span style="color:var(--red);">(CLIP: 平滑、压缩、PCA 维度)</span>
+<span class="hl5">4.4</span> Extension Experiment      <span style="color:var(--red);">(SAM，仅 1 段 + 1 表)</span>
+<span style="color:var(--red);">缺少 LLaVA 实验、缺少 dense view 补充实验</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon suggest">&#10003;</div>
+        <span class="card-label">建议新结构</span>
+        <span class="card-badge badge-p1">P1</span>
+        <span class="card-badge badge-big">改动大</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="struct-box"><span class="hl3">4.1</span> 实验设置
+     统一描述三个任务的数据集、baseline、指标
+     <strong>明确说明：所有实验默认使用 ~20 帧 sparse view</strong>
+     <span class="hl4">CLIP:</span>  LERF-OVS, 3D-OVS &bull; LangSplat, OpenGaussian, COS3D
+     <span class="hl4">SAM:</span>   LERF-OVS &bull; Gaussian Grouping
+     <span class="hl4">LLaVA:</span> ScanQA (ScanNet) &bull; SplatTalk
+
+<span class="hl3">4.2</span> CLIP Lifting 结果
+     保留 Table 1, 2 和 Figure 2（可精简文字）
+
+<span class="hl3">4.3</span> SAM Lifting 结果
+     从 Sec. 4.4 升级为独立小节；保留 Table 5；加入定性结果
+
+<span class="hl3">4.4</span> LLaVA Lifting 结果                       <span class="hl3">&larr; 新增</span>
+     ScanQA benchmark: EM, BLEU, METEOR
+     与 SplatTalk baseline 对比
+     定性案例展示
+
+<span class="hl3">4.5</span> 消融实验
+     保留原有 CLIP 上的消融（平滑、压缩、PCA 维度）
+     可选：跨 pipeline 消融（如平滑对 LLaVA 的影响）
+
+<span class="hl3">4.6</span> 效率分析                                  <span class="hl3">&larr; 独立小节</span>
+     对比三个 pipeline 的效率 vs. 各自 baseline
+     这是核心优势，值得独立展示
+
+<span class="hl3">4.7</span> Dense View 补充实验                       <span class="hl3">&larr; 新增</span>
+     证明框架在 dense view 设置下同样适用
+     可选择一个 pipeline（如 CLIP）在更多帧数下的表现
+     可放入正文或 supplementary</div>
+
+          <div class="sub-block warn" style="margin-top:16px;">
+            <h4>关键注意事项</h4>
+            <ul>
+              <li><strong>均衡性：</strong>SAM 和 LLaVA 的实验不能太薄。每个任务至少需要一个定量表格 + 简短分析</li>
+              <li><strong>LLaVA 数据：</strong>ScanQA 上的数值是否已经跑出来？如果没有，需要先跑完再写</li>
+              <li><strong>Baseline 公平性：</strong>所有 baseline 都使用 VGGT 提供的 ~20 帧相机位姿，确保 sparse view 设置下的公平对比</li>
+              <li><strong>Dense View 实验：</strong>作为"框架也能扩展到 dense view"的证明即可，不需要作为核心实验。可以展示增加帧数后的性能变化曲线</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 8. 结论 ======== -->
+  <div class="section" id="conclusion">
+    <div class="section-header">
+      <div class="section-num">8</div>
+      <div class="section-title">结论 (Sec. 5)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon suggest">&#10003;</div>
+        <span class="card-label">改写为框架总结</span>
+        <span class="card-badge badge-p2">P2</span>
+        <span class="card-badge badge-small">改动小</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block current">
+            <h4>当前</h4>
+            <p>总结 CLIP lifting 方法；future work 提到 motion information。</p>
+          </div>
+          <div class="sub-block suggest">
+            <h4>建议修改</h4>
+            <ul>
+              <li>重新总结为"通用 sparse-view 框架 + 三种实例化"</li>
+              <li>强调框架的可扩展性（可轻松接入新 2D 模型如 DINOv2、Depth Anything 等）</li>
+              <li>强调 sparse view 的实际意义（降低数据采集成本，扩大应用场景）</li>
+              <li>Future work：(1) 更多 2D 模型接入 &nbsp; (2) 跨模型特征的联合 lifting &nbsp; (3) 动态场景 &nbsp; (4) 自适应帧数选择</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 9. 注意事项 ======== -->
+  <div class="section" id="cautions">
+    <div class="section-header">
+      <div class="section-num">9</div>
+      <div class="section-title">重要注意事项</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon warn">!</div>
+        <span class="card-label">Contribution 的清晰度</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block warn">
+            <h4>最大风险</h4>
+            <p>Reviewer 可能质疑"你只是把同一个 pipeline 跑了三遍，没有真正的技术 contribution"。需要在 Method 中清楚论证：</p>
+            <ul>
+              <li><strong>非平凡的设计决策：</strong>direction-norm 分离不是显然的；bilateral smoothing 对连续/离散特征的不同处理；~20 帧 sparse view 下仍能保持质量的原因</li>
+              <li><strong>共享 vs. 特化：</strong>各实例化之间共享了什么、特化了什么、以及<em>为什么</em>这样设计</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon warn">!</div>
+        <span class="card-label">Sparse View Claim 的可信度</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block warn">
+            <h4>需要准备的实验证据</h4>
+            <ul>
+              <li><strong>Baseline 在 sparse view 下的退化：</strong>最好能展示 LangSplat / OpenGaussian 等方法在 ~20 帧输入下的性能，以量化说明它们依赖 dense view</li>
+              <li><strong>帧数敏感性分析：</strong>可选但有说服力 &mdash; 在 5/10/20/50 帧下对比你的方法性能，展示在 ~20 帧时即可达到饱和</li>
+              <li><strong>公平对比：</strong>reviewer 可能质疑你给 baseline 喂了 ~20 帧而它们原本需要更多。需要说明 VGGT 估计的 pose 提供给了所有方法</li>
+            </ul>
+          </div>
+          <div class="sub-block info">
+            <h4>论证策略</h4>
+            <p>关键是要论证 sparse view 的可行性来自于<strong>两个层面</strong>：(1) VGGT 提供了在极少帧下的可靠几何先验（feed-forward，无需优化）；(2) mesh 的显式 2D-3D 对应关系使得即使观测稀疏，特征融合仍然精确。这两者缺一不可。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon warn">!</div>
+        <span class="card-label">三个 Pipeline 技术深度不均</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block warn">
+            <h4>平衡三个 Pipeline</h4>
+            <ul>
+              <li><strong>CLIP pipeline</strong> 有 3 个精心设计的组件（PCA 压缩、mesh fusion、双边平滑）</li>
+              <li><strong>SAM pipeline</strong> 相对简单（one-hot + argmax）</li>
+              <li><strong>LLaVA pipeline</strong> 有独特的 entropy-based patch selection，但还没在论文中描述</li>
+            </ul>
+            <p>确保三者在技术细节上的呈现基本均衡。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon warn">!</div>
+        <span class="card-label">页数限制</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block info">
+            <h4>如果目标会议有严格页数限制 (如 10 页)</h4>
+            <ul>
+              <li>将部分消融和 dense view 补充实验移入 supplementary</li>
+              <li>精简 CLIP 定性对比（Figure 2 占了整整一页）</li>
+              <li>CLIP / SAM / LLaVA 的实例化描述尽量紧凑</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" onclick="toggleCard(this)">
+        <div class="card-icon info">&gt;</div>
+        <span class="card-label">Dense View 补充实验的定位</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <div class="sub-block info">
+            <h4>作为"框架扩展性"的证明，而非核心实验</h4>
+            <ul>
+              <li>目的是回应潜在的 reviewer 质疑："你的方法只能在 sparse view 下工作吗？"</li>
+              <li>展示增加帧数后的性能变化（可以是一条曲线或一个小表）</li>
+              <li>放在实验最后或 supplementary，篇幅控制在 1/3 到 1/2 页</li>
+              <li><strong>注意不要喧宾夺主：</strong>如果 dense view 效果特别好，反而会削弱 sparse view 的核心叙事。建议展示"增加帧数带来的边际收益递减"，强化 ~20 帧已经足够的结论</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======== 优先级汇总 ======== -->
+  <div class="section" id="priority">
+    <div class="section-header">
+      <div class="section-num" style="background:var(--amber-bg);color:var(--amber);border-color:rgba(251,191,36,0.25);">&starf;</div>
+      <div class="section-title">修改优先级汇总</div>
+    </div>
+
+    <div class="priority-grid">
+      <div class="pg-cell pg-head">优先级</div>
+      <div class="pg-cell pg-head">模块</div>
+      <div class="pg-cell pg-head">改动量</div>
+      <div class="pg-cell pg-head">关键动作</div>
+
+      <div class="pg-cell"><span class="pg-pri p0">P0</span></div>
+      <div class="pg-cell">方法 (Sec. 3)</div>
+      <div class="pg-cell" style="color:var(--red);">大</div>
+      <div class="pg-cell">重构为共享引擎 + 可插拔实例化；统一 VGGT</div>
+
+      <div class="pg-cell"><span class="pg-pri p0">P0</span></div>
+      <div class="pg-cell">Figure 1</div>
+      <div class="pg-cell" style="color:var(--red);">大</div>
+      <div class="pg-cell">重绘为 sparse view + 三分支统一框架图</div>
+
+      <div class="pg-cell"><span class="pg-pri p0">P0</span></div>
+      <div class="pg-cell">引言</div>
+      <div class="pg-cell" style="color:var(--amber);">中</div>
+      <div class="pg-cell">前置 sparse view claim + 扩展问题定义 + 重写 contributions</div>
+
+      <div class="pg-cell"><span class="pg-pri p1">P1</span></div>
+      <div class="pg-cell">实验</div>
+      <div class="pg-cell" style="color:var(--red);">大</div>
+      <div class="pg-cell">新增 LLaVA 实验、升级 SAM 实验、新增 dense view 补充实验</div>
+
+      <div class="pg-cell"><span class="pg-pri p1">P1</span></div>
+      <div class="pg-cell">摘要</div>
+      <div class="pg-cell" style="color:var(--green);">小</div>
+      <div class="pg-cell">改为框架叙事 + 突出 sparse view</div>
+
+      <div class="pg-cell"><span class="pg-pri p1">P1</span></div>
+      <div class="pg-cell">相关工作</div>
+      <div class="pg-cell" style="color:var(--amber);">中</div>
+      <div class="pg-cell">加入 3D VQA / 实例分割 / sparse-view 重建相关工作</div>
+
+      <div class="pg-cell"><span class="pg-pri p2">P2</span></div>
+      <div class="pg-cell">标题</div>
+      <div class="pg-cell" style="color:var(--green);">小</div>
+      <div class="pg-cell">去掉 open-vocabulary 限定，加入 sparse view</div>
+
+      <div class="pg-cell"><span class="pg-pri p2">P2</span></div>
+      <div class="pg-cell">结论</div>
+      <div class="pg-cell" style="color:var(--green);">小</div>
+      <div class="pg-cell">改为框架总结 + sparse view 意义</div>
+    </div>
+  </div>
+
+  <!-- ======== 修改清单 ======== -->
+  <div class="section" id="checklist">
+    <div class="section-header">
+      <div class="section-num" style="background:var(--purple-bg);color:var(--purple);border-color:rgba(192,132,252,0.25);">&#10003;</div>
+      <div class="section-title">修改清单</div>
+    </div>
+
+    <div class="progress-wrap">
+      <div class="progress-label">
+        <span>完成进度</span>
+        <span id="progress-text">0 / 20</span>
+      </div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progress-fill" style="width:0%"></div>
+      </div>
+    </div>
+
+    <button class="toggle-all" onclick="toggleAllCards()">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"/></svg>
+      展开 / 折叠 全部卡片
+    </button>
+
+    <div class="card open">
+      <div class="card-head" onclick="toggleCard(this)">
+        <span class="card-label" style="color:var(--red);">P0 &mdash; 必须完成</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <ul class="checklist" data-group="p0">
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">重构 Method (Sec. 3)：共享引擎 + 可插拔实例化结构</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">统一三个 pipeline 使用 VGGT (~20帧)，去掉 FastVGGT</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">泛化语义 Mesh 定义：f_v 改为 "task-specific semantic feature"</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">新增 Sec. 3.4 任务特化实例化 (CLIP / SAM / LLaVA)</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">统一公式符号：使用通用 &phi; 和 &psi;</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">重绘 Figure 1：sparse view + 统一 VGGT + 三分支框架图</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">重写引言：前置 sparse view claim + 扩展问题定义 + 新 contributions</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card open">
+      <div class="card-head" onclick="toggleCard(this)">
+        <span class="card-label" style="color:var(--amber);">P1 &mdash; 重要</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <ul class="checklist" data-group="p1">
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">新增 LLaVA lifting 实验结果 (ScanQA: EM, BLEU, METEOR)</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">升级 SAM 实验为独立小节，补充定性结果</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">新增效率分析独立小节</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">新增 Dense View 补充实验 (证明框架通用性)</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">重写摘要：框架叙事 + 突出 sparse view 优势</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">扩展相关工作：加入 3D VQA / 实例分割 / sparse-view 重建</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">准备 baseline 在 sparse view 下退化的对比数据</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card open">
+      <div class="card-head" onclick="toggleCard(this)">
+        <span class="card-label" style="color:var(--green);">P2 &mdash; 锦上添花</span>
+        <svg class="chevron" viewBox="0 0 20 20" fill="currentColor"><path d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"/></svg>
+      </div>
+      <div class="card-body">
+        <div class="card-inner">
+          <ul class="checklist" data-group="p2">
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">更新标题：加入 sparse view，去掉 open-vocabulary 限定</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">重写结论：框架总结 + sparse view 意义 + 可扩展性</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">跨 pipeline 消融实验（如平滑对 LLaVA 的影响）</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">帧数敏感性分析 (5/10/20/50帧 性能曲线)</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">考虑页数限制：精简内容或移入 supplementary</span></li>
+            <li><div class="check-box" onclick="toggleCheck(this)"></div><span class="check-text">更新 CCS Concepts 和 Keywords</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  function toggleCard(head) {
+    head.closest('.card').classList.toggle('open');
+  }
+
+  function toggleAllCards() {
+    const cards = document.querySelectorAll('.card');
+    const anyOpen = [...cards].some(c => c.classList.contains('open'));
+    cards.forEach(c => {
+      if (anyOpen) c.classList.remove('open');
+      else c.classList.add('open');
+    });
+  }
+
+  function switchTab(btn, containerId, panelId) {
+    const container = document.getElementById(containerId);
+    container.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.closest('.tabs').querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(panelId).classList.add('active');
+  }
+
+  function scrollToSection(id) {
+    document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    event.target.classList.add('active');
+  }
+
+  const sections = document.querySelectorAll('.section');
+  const navBtns = document.querySelectorAll('.nav-btn');
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const id = entry.target.id;
+        navBtns.forEach(btn => {
+          btn.classList.toggle('active', btn.getAttribute('onclick')?.includes(id));
+        });
+      }
+    });
+  }, { rootMargin: '-80px 0px -60% 0px' });
+  sections.forEach(s => observer.observe(s));
+
+  const STORAGE_KEY = 'paper-restructure-checklist-v2';
+
+  function loadState() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+    catch { return {}; }
+  }
+
+  function saveState(state) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+
+  function updateProgress() {
+    const total = document.querySelectorAll('.check-box').length;
+    const checked = document.querySelectorAll('.check-box.checked').length;
+    document.getElementById('progress-text').textContent = `${checked} / ${total}`;
+    document.getElementById('progress-fill').style.width = `${(checked / total) * 100}%`;
+  }
+
+  function toggleCheck(box) {
+    box.classList.toggle('checked');
+    const text = box.nextElementSibling;
+    text.classList.toggle('done', box.classList.contains('checked'));
+    const state = loadState();
+    const key = text.textContent.trim().substring(0, 60);
+    state[key] = box.classList.contains('checked');
+    saveState(state);
+    updateProgress();
+  }
+
+  (function restoreChecklist() {
+    const state = loadState();
+    document.querySelectorAll('.checklist li').forEach(li => {
+      const box = li.querySelector('.check-box');
+      const text = li.querySelector('.check-text');
+      const key = text.textContent.trim().substring(0, 60);
+      if (state[key]) {
+        box.classList.add('checked');
+        text.classList.add('done');
+      }
+    });
+    updateProgress();
+  })();
+</script>
+</body>
+</html>

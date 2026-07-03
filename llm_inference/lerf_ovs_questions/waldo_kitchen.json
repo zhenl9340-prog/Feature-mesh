@@ -1,0 +1,10 @@
+[
+  {"question": "What room is this?"},
+  {"question": "What appliances can you see in the kitchen?"},
+  {"question": "Is there a refrigerator?"},
+  {"question": "What items are on the kitchen counter?"},
+  {"question": "What color are the kitchen cabinets?"},
+  {"question": "Are there any fruits or vegetables visible?"},
+  {"question": "Is there a sink in the scene?"},
+  {"question": "How would you describe the overall layout of this kitchen?"}
+]

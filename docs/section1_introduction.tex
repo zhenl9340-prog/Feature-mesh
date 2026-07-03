@@ -1,0 +1,46 @@
+%% ============================================================
+%% Section 1: Introduction (Restructured)
+%% ============================================================
+%%
+%% Key changes from the original:
+%%   - Broadened scope from open-vocabulary segmentation to
+%%     task-agnostic lifting of 2D foundation models to 3D
+%%   - Contributions reframed: (1) compact mesh representation,
+%%     (2) fast optimization-free reconstruction, (3) task-agnostic
+%%     formulation supporting CLIP / SAM / LLaVA
+%%
+%% Citation key mapping (adjust to match your .bib):
+%%   \cite{nerf}       -> NeRF
+%%   \cite{3dgs}       -> 3DGS (Kerbl et al.)
+%%   \cite{clip}       -> CLIP (Radford et al.)
+%%   \cite{sam}        -> SAM (Kirillov et al.)
+%%   \cite{llava}      -> LLaVA-OneVision
+%%   \cite{langsplat}  -> LangSplat
+%%   \cite{opengaussian} -> OpenGaussian
+%%   \cite{cos3d}      -> COS3D
+%%   \cite{gaussiangrouping} -> Gaussian Grouping
+%%   \cite{splattalk}  -> SplatTalk
+%%   \cite{vggt}       -> VGGT
+%%   \cite{tsdf}       -> Curless & Levoy
+%%   \cite{lerf}       -> LERF dataset/method
+%%   \cite{3dovs}      -> 3D-OVS dataset
+%%   \cite{scanqa}     -> ScanQA dataset
+%% ============================================================
+
+
+\section{Introduction}
+\label{sec:introduction}
+
+Understanding 3D scenes at the semantic level is a fundamental capability for a wide range of downstream applications, including AR/VR, robotics, and embodied AI. Meanwhile, 2D foundation models have achieved remarkable success across diverse image understanding tasks: CLIP~\cite{clip} enables open-vocabulary recognition, SAM~\cite{sam} produces class-agnostic segmentation masks, and LLaVA~\cite{llava} supports visual question answering with natural language. A natural and increasingly important research direction is to \emph{lift} these powerful 2D capabilities into 3D space, since large-scale 3D semantic annotations remain scarce and expensive to acquire.
+
+Existing lifting approaches predominantly adopt Neural Radiance Fields (NeRF)~\cite{nerf} or 3D Gaussian Splatting (3DGS)~\cite{3dgs} as their 3D backbone, and a growing body of work has demonstrated the versatility of this paradigm across different foundation models: LangSplat~\cite{langsplat}, OpenGaussian~\cite{opengaussian}, and COS3D~\cite{cos3d} lift CLIP features; Gaussian Grouping~\cite{gaussiangrouping} lifts SAM-tracked instance masks; SplatTalk~\cite{splattalk} lifts LLaVA patch features for 3D visual question answering. Despite their progress, these methods share two critical limitations rooted in the underlying Gaussian representation. First, 3D Gaussians form an unstructured set of volumetric primitives that lack an explicit surface topology: each rendered pixel receives blended contributions from multiple overlapping Gaussians, so there is no explicit one-to-one correspondence between a 2D pixel and its corresponding 3D surface point, inherently weakening multi-view feature consistency during lifting. Second, all of them require time-consuming per-scene optimization---typically tens of minutes---along with dense input views pre-processed by Structure-from-Motion, limiting their efficiency and practical applicability.
+
+In this work, we propose a \emph{task-agnostic} framework that addresses both limitations by building upon explicit mesh representations. Our key insight is that a triangular mesh extracted via TSDF fusion~\cite{tsdf} and Marching Cubes provides an explicit, compact surface where each vertex establishes a clear one-to-one correspondence with 2D pixels through geometric projection. This correspondence is the structural foundation that enables \emph{any} per-pixel feature to be lifted to 3D through the same fusion mechanism, without model-specific training. We formalize this idea as the \emph{feature mesh}: each vertex carries a position, an RGB color, and a general-purpose feature vector whose dimensionality and semantic content are determined solely by the chosen 2D foundation model. An appealing property of this design is that TSDF-based volumetric integration is inherently agnostic to the type of per-pixel attributes being fused: the same mesh-based pipeline naturally accommodates CLIP embeddings for open-vocabulary segmentation, SAM instance identities for object segmentation, and LLaVA patch features for visual question answering, requiring only the feature extraction front-end to be swapped. To overcome the memory bottleneck of naively storing high-dimensional features in dense voxel grids, we introduce a principal feature compression strategy that projects features into a compact subspace in closed form, eliminating the need for scene-specific autoencoder training. A bilateral Laplacian smoothing step further enforces local semantic coherence on the mesh while preserving object boundaries. Combined with a feed-forward geometry backbone (VGGT~\cite{vggt}) that jointly predicts camera parameters and depth from sparse input views, the entire framework is optimization-free and processes each scene within one minute from as few as ${\sim}20$ images.
+
+We instantiate the proposed framework on three representative 3D scene understanding tasks: open-vocabulary segmentation (via CLIP lifting), instance segmentation (via SAM lifting), and visual question answering (via LLaVA lifting). Across all three benchmarks, our method achieves competitive or superior accuracy compared to task-specific baselines that rely on per-scene Gaussian optimization, while running $50$--$100\times$ faster. Our main contributions can be summarized as follows:
+
+\begin{itemize}
+\item We propose the \emph{feature mesh}, a compact 3D representation with explicit surface topology that establishes a one-to-one correspondence between 2D pixels and 3D surface points. Compared with unstructured Gaussian primitives, the mesh encodes geometry and semantics with significantly less redundancy and clearer structural boundaries, leading to spatially coherent and accurate feature lifting.
+\item We develop an optimization-free reconstruction pipeline that integrates feed-forward geometry prediction with TSDF-based feature fusion, processing each scene within one minute---achieving $50$--$100\times$ speedups over methods that require per-scene optimization.
+\item We formulate the feature lifting mechanism as task-agnostic: the same mesh-based fusion pipeline accommodates diverse 2D foundation models---CLIP, SAM, and LLaVA---without model-specific training, and we validate this generality on open-vocabulary segmentation, instance segmentation, and 3D visual question answering benchmarks.
+\end{itemize}

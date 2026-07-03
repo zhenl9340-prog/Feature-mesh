@@ -1,0 +1,263 @@
+%% ============================================================
+%% Section 3: Method (Restructured)
+%% ============================================================
+%%
+%% Citation key mapping (adjust to match your .bib):
+%%   \cite{clip}       -> original [34] (CLIP, Radford et al.)
+%%   \cite{vggt}       -> original [43] (VGGT, Janyuan et al.)
+%%   \cite{mobilesam}  -> original [51] (MobileSAMv2)
+%%   \cite{maskclip}   -> original [10] (MaskCLIP)
+%%   \cite{sam}        -> original [21] (SAM)
+%%   \cite{deva}       -> original [5]  (DEVA)
+%%   \cite{tsdf}       -> original [7]  (Curless & Levoy)
+%%   \cite{mc}         -> original [28] (Marching Cubes)
+%%   \cite{bilateral}  -> original [12] (Bilateral filtering)
+%%   \cite{laplacian}  -> original [41] (Laplacian smoothing)
+%%   \cite{langsplat}  -> original [33] (LangSplat)
+%%   \cite{lerf}       -> original [20] (LERF)
+%%   \cite{splattalk}  -> new reference  (SplatTalk)
+%%   \cite{llava}      -> new reference  (LLaVA-OneVision)
+%%   \cite{gaussiangrouping} -> original [47] (Gaussian Grouping)
+%%
+%% NOTE: Figure 1 needs to be updated to reflect the new
+%%       three-branch framework (CLIP / SAM / LLaVA).
+%% ============================================================
+
+
+\section{Method}
+\label{sec:method}
+
+Given a sparse set of multi-view images $\{I_i\}_{i=1}^{N}$, our goal is to reconstruct an explicit 3D mesh in which every vertex carries task-specific features derived from 2D foundation models, enabling a range of 3D scene understanding applications including open-vocabulary segmentation, instance segmentation, and visual question answering. Figure~\ref{fig:overview} illustrates the overview of our framework. We begin by defining the feature mesh representation (Sec.~\ref{sec:definition}), then describe the shared basic properties reconstruction (Sec.~\ref{sec:basic}). Subsequently, we detail the mesh-based feature lifting engine that accommodates different 2D foundation models (Sec.~\ref{sec:lifting}). Finally, we present the task-specific inference protocols (Sec.~\ref{sec:inference}).
+
+
+% =================================================================
+%  3.1  Feature Mesh Formulation
+% =================================================================
+\subsection{Feature Mesh Formulation}
+\label{sec:definition}
+
+We propose the \emph{feature mesh}, a task-agnostic 3D representation that decouples geometry from semantics. A feature mesh is an extended triangular mesh $\mathcal{M} = (\mathcal{V}, \mathcal{E})$ in which $\mathcal{E}$ denotes the set of connected edges and $\mathcal{V}$ denotes a set of vertices defined by
+\begin{equation}
+  \mathcal{V} = \left\{
+    \left(
+      \underbrace{\mathbf{p}_v, \, \mathbf{c}_v}_{\text{basic properties}},
+      \;\;
+      \underbrace{\mathbf{f}_v}_{\text{task feature}}
+    \right)
+  \right\}_{v=1}^{|\mathcal{V}|}, \quad
+  \mathbf{p}_v \in \mathbb{R}^3, \,
+  \mathbf{c}_v \in \mathbb{R}^3, \,
+  \mathbf{f}_v \in \mathbb{R}^D
+\label{eq:vertex_def}
+\end{equation}
+where $\mathbf{p}_v$ and $\mathbf{c}_v$ are the basic vertex properties (i.e., position and RGB color, respectively), and $\mathbf{f}_v$ is a task-agnostic feature vector that serves as a general-purpose slot for any per-vertex semantic information. Crucially, the formulation imposes no constraints on the source model, feature dimensionality~$D$, or downstream task: $\mathbf{f}_v$ can equally encode vision--language embeddings (e.g., CLIP) for open-vocabulary querying, instance identity vectors (e.g., SAM) for object segmentation, or dense patch features (e.g., LLaVA) for visual question answering. This generality stems from the explicit surface structure of the mesh, which provides a one-to-one correspondence between 3D surface points and 2D pixels and thereby enables any per-pixel feature to be lifted to 3D through the same fusion mechanism. We instantiate this formulation as a unified framework for feature mesh reconstruction, consisting of a shared geometry stage (Sec.~\ref{sec:basic}) and a pluggable feature lifting stage (Sec.~\ref{sec:lifting}), followed by task-specific inference (Sec.~\ref{sec:inference}).
+
+
+% =================================================================
+%  3.2  Basic Properties Reconstruction
+% =================================================================
+\subsection{Basic Properties Reconstruction}
+\label{sec:basic}
+
+To accelerate the reconstruction process of basic properties, we adopt an efficient pipeline to first employ the 3D foundation model VGGT~\cite{vggt} for initial 3D information extraction with the TSDF fusion~\cite{tsdf} process.
+
+Technique-wise, we employ VGGT~\cite{vggt}, a Transformer-based feed-forward model $f_\text{VGGT}$ that jointly estimates camera parameters $\mathbf{g}_i \in \mathbb{R}^9$ (encompassing both intrinsics and extrinsics) and per-view dense depth maps $D_i \in \mathbb{R}^{H \times W}$ in a single forward pass:
+\begin{equation}
+  f_\text{VGGT}(\{I_i\}_{i=1}^{N})
+    = \{\mathbf{g}_i,\, D_i\}_{i=1}^{N}.
+\label{eq:vggt}
+\end{equation}
+Subsequently, we calculate the basic properties by fusing the depth maps with corresponding poses in TSDF. Concretely, we discretize 3D space into a regular voxel grid. For each voxel~$\mathbf{x}$, it contains the signed distance function value $\mathcal{D}(\mathbf{x})$ and weight $W(\mathbf{x})$, both initialized to zero. For each incoming depth map, the center point of every voxel~$\mathbf{x}$ is projected into camera~$i$ to obtain pixel coordinates~$\mathbf{u}$. Then, the signed distance observation $sdf_i(\mathbf{x})$ for voxel~$\mathbf{x}$ in camera~$i$ is computed as the difference between the observed depth $D_i(\mathbf{u})$ and the distance from $\mathbf{x}$ to the camera center $\mathbf{C}_i$:
+\begin{equation}
+  sdf_i(\mathbf{x})
+    \;=\; D_i(\mathbf{u}) \;-\; \|\mathbf{x} - \mathbf{C}_i\|
+\label{eq:sdf}
+\end{equation}
+and clamped to a truncation band $[-\mu, \mu]$, yielding the truncated observation $tsdf_i(\mathbf{x}) = \text{clamp}(sdf_i(\mathbf{x}),\, -\mu,\, \mu)$. To integrate the $i$-th frame, we progressively update $\mathcal{D}(\mathbf{x})$ and $W(\mathbf{x})$ as:
+\begin{equation}
+  \mathcal{D}(\mathbf{x})
+    = \frac{W(\mathbf{x})\,\mathcal{D}(\mathbf{x})
+            + w_i(\mathbf{x})\,tsdf_i(\mathbf{x})}
+           {W(\mathbf{x}) + w_i(\mathbf{x})}, \quad
+  W(\mathbf{x}) = W(\mathbf{x}) + w_i(\mathbf{x}),
+\label{eq:tsdf}
+\end{equation}
+where $w_i(\mathbf{x})$ is a confidence weight in camera~$i$ and we set it to~1 by default. After all views have been integrated, we extract the zero-crossing isosurface as an explicit triangular mesh using Marching Cubes~\cite{mc}, yielding per-vertex positions $\mathbf{p}_v$ and corresponding colors $\mathbf{c}_v$, representing the basic appearance and geometry information for the 3D scene.
+
+
+% =================================================================
+%  3.3  Mesh-Based Feature Lifting
+% =================================================================
+\subsection{Mesh-Based Feature Lifting}
+\label{sec:lifting}
+
+Based on the reconstructed basic 3D mesh, we aim to lift 2D features from foundation models onto mesh vertices, completing the feature mesh construction. Our framework employs a unified lifting engine: regardless of the specific 2D foundation model, per-pixel features are projected onto mesh vertices via multi-view feature fusion. Since the mesh already provides a compact surface representation, performing feature fusion directly on its vertices can be done efficiently.
+
+Concretely, for each 3D vertex $v \in \mathcal{V}$, we project it into the $i$-th camera using the estimated extrinsic and intrinsic parameters to obtain the pixel coordinate~$\mathbf{u}_i$. A visibility check is performed to discard projections that fall outside the image boundary or correspond to points behind the camera plane, or lie beyond the truncation distance from the observed surface. For each visible projection, we retrieve the 2D feature $\mathbf{F}_i(\mathbf{u}) \in \mathbb{R}^d$ from the $i$-th frame's feature map via bilinear interpolation. The per-vertex feature $\mathbf{f}_v$ is then obtained by progressively fusing observations across all $N$~views through a weighted running average:
+\begin{equation}
+  \mathbf{f}_v
+    = \frac{W(v)\,\mathbf{f}_v + w_i(v)\,\mathbf{F}_i(\mathbf{u})}
+           {W(v) + w_i(v)}, \quad
+  W(v) = W(v) + w_i(v),
+\label{eq:feature_fusion}
+\end{equation}
+where $\mathbf{f}_v$ and $W(v)$ are the accumulated feature and weight at vertex~$v$ (both initialized to zero), and $w_i(v)$ is the per-frame confidence weight, set to~1 for visible projections and~0 otherwise. This formulation mirrors the geometric TSDF integration (Eq.~\ref{eq:tsdf}) and naturally handles multi-view consistency through weighted averaging.
+
+The key difference among the lifting branches lies in how the per-pixel feature maps $\mathbf{F}_i(\mathbf{u})$ are extracted from input images. We describe each branch below.
+
+
+% -----------------------------------------------------------------
+%  3.3.1  CLIP Feature Lifting
+% -----------------------------------------------------------------
+\subsubsection{CLIP Feature Lifting}
+\label{sec:clip_lifting}
+
+To enable open-vocabulary querying, we extract region-level semantic features from each input frame using a frozen CLIP encoder~\cite{clip}. Concretely, we first segment each frame into class-agnostic regions and obtain a feature vector $\mathbf{f}^{\text{clip}} \in \mathbb{R}^C$ (e.g., $C = 512$) for each region.
+
+Due to the inherently high dimensionality of such features, naive distillation easily introduces memory issues. To this end, we propose a principal feature compression process. We collect the set of all region-level features $\{\mathbf{f}^{\text{clip}}(\mathbf{u})\}$ across every frame and leverage the classic principal component analysis (PCA) algorithm to produce a projection matrix $\mathbf{P} \in \mathbb{R}^{C \times d}$ that maps features to a low-dimensional space while preserving the principal semantic variance:
+\begin{equation}
+  \tilde{\mathbf{f}}^{\text{clip}}(\mathbf{u})
+    = \mathbf{P}^\top \mathbf{f}^{\text{clip}}(\mathbf{u})
+    \in \mathbb{R}^d.
+\label{eq:clip_pca}
+\end{equation}
+This closed-form compression reduces memory consumption by an order of magnitude (e.g., $C{=}512 \to d{=}48$) without iterative training. Note that the projection matrix~$\mathbf{P}$ is retained for decoding full-dimensional features at inference time (Sec.~\ref{sec:ovq}).
+
+The compressed region-level features are then assigned to all pixels within their corresponding regions, producing dense per-pixel feature maps $\mathbf{F}_i(\mathbf{u}) = \tilde{\mathbf{f}}^{\text{clip}}(\mathbf{u}) \in \mathbb{R}^d$ for each frame. These feature maps are subsequently lifted to mesh vertices via Eq.~\ref{eq:feature_fusion}.
+
+
+% -----------------------------------------------------------------
+%  3.3.2  SAM Feature Lifting
+% -----------------------------------------------------------------
+\subsubsection{SAM Feature Lifting}
+\label{sec:sam_lifting}
+
+For instance-level scene understanding, we extract cross-view consistent instance masks using a class-agnostic segmentation model (e.g., SAM~\cite{sam}) combined with a video tracking model (e.g., DEVA~\cite{deva}). The tracking model propagates instance identities across frames, producing a per-pixel object ID map $k_i(\mathbf{u}) \in \{1, \dots, K\}$ for each frame~$i$, where $K$ is the total number of tracked instances.
+
+To apply the unified feature fusion (Eq.~\ref{eq:feature_fusion}), we convert the discrete object IDs into a continuous representation via one-hot encoding:
+\begin{equation}
+  \mathbf{F}_i(\mathbf{u})
+    = \text{onehot}\!\big(k_i(\mathbf{u})\big)
+    \in \{0, 1\}^K,
+\label{eq:sam_onehot}
+\end{equation}
+where the $k$-th entry is~1 if pixel~$\mathbf{u}$ belongs to instance~$k$ and~0 otherwise. Fusing these one-hot vectors across views via Eq.~\ref{eq:feature_fusion} produces a per-vertex soft vote $\mathbf{f}_v \in [0,1]^K$, where $f_v^k$ reflects the proportion of views in which vertex~$v$ is observed as instance~$k$. This weighted averaging naturally acts as a multi-view voting mechanism that suppresses occasional 2D tracking mis-associations.
+
+
+% -----------------------------------------------------------------
+%  3.3.3  LLaVA Feature Lifting
+% -----------------------------------------------------------------
+\subsubsection{LLaVA Feature Lifting}
+\label{sec:llava_lifting}
+
+To support 3D visual question answering (VQA), we extract dense vision--language features from a multimodal large language model (e.g., LLaVA~\cite{llava}). Specifically, for each input frame~$i$, we extract dense patch-level features $\mathbf{h}_i(\mathbf{u}) \in \mathbb{R}^C$ that encode both spatial and semantic information for downstream language generation.
+
+We observe that the raw features carry two distinct types of information: the \emph{direction} $\mathbf{d}_i(\mathbf{u}) = \mathbf{h}_i(\mathbf{u})\,/\,\|\mathbf{h}_i(\mathbf{u})\|$ encodes the semantic content, while the \emph{magnitude} $n_i(\mathbf{u}) = \|\mathbf{h}_i(\mathbf{u})\|$ reflects the activation strength. Directly compressing the raw features with PCA would conflate these two aspects, as magnitude variation can dominate the principal components. We therefore separate them and process each independently.
+
+For the directional component, we apply PCA with a projection matrix $\mathbf{P}_l \in \mathbb{R}^{C \times d}$ to obtain compressed direction features:
+\begin{equation}
+  \tilde{\mathbf{d}}_i(\mathbf{u})
+    = \mathbf{P}_l^\top \, \mathbf{d}_i(\mathbf{u})
+    \in \mathbb{R}^d.
+\label{eq:llava_pca}
+\end{equation}
+We then perform \emph{dual fusion}: the compressed directions $\tilde{\mathbf{d}}_i(\mathbf{u})$ and the scalar norms $n_i(\mathbf{u})$ are each lifted to mesh vertices independently via Eq.~\ref{eq:feature_fusion}, yielding per-vertex direction features $\tilde{\mathbf{d}}_v \in \mathbb{R}^d$ and norm scalars $n_v \in \mathbb{R}$, respectively.
+
+
+% -----------------------------------------------------------------
+%  3.3.4  Mesh-Based Feature Smoothing
+% -----------------------------------------------------------------
+\subsubsection{Mesh-Based Feature Smoothing}
+\label{sec:smoothing}
+
+Although the multi-view mesh feature fusion manages to aggregate multi-view information, the resulting per-vertex features easily contain noise, which leads to artifacts and limits the performance. Hence, we further propose a mesh-based feature smoothing to impose the 3D structure prior.
+
+In particular, we adopt a \emph{bilateral Laplacian smoothing} scheme~\cite{bilateral, laplacian} that leverages both mesh topology and feature-space affinity. Let $N(v)$ denote the set of vertices that share a mesh edge with~$v$. Each feature $\mathbf{f}_v$ is updated as:
+\begin{equation}
+  \mathbf{f}_v
+    \;=\; (1 - \lambda)\,\mathbf{f}_v
+    \;+\; \lambda \,
+          \frac{\sum_{q \in N(v)} w_{vq}\, \mathbf{f}_q}
+               {\sum_{q \in N(v)} w_{vq}}
+\label{eq:smoothing}
+\end{equation}
+where $\lambda \in (0, 1)$ balances the original feature against neighborhood agreement. The bilateral weight
+\begin{equation}
+  w_{vq}
+    \;=\; \exp\!\left(
+            -\frac{\|\mathbf{f}_v - \mathbf{f}_q\|^2}{2\sigma^2}
+          \right)
+\label{eq:bilateral_weight}
+\end{equation}
+measures feature-space similarity between vertex~$v$ and its neighbor~$q$: semantically similar neighbors contribute substantially, while those across a semantic boundary are effectively suppressed. The bandwidth~$\sigma$ is set to the median pairwise feature distance over all mesh edges, adapting automatically to each scene. Vertices carrying no valid semantic observation are excluded from both aggregation and update. The update is applied for $K$~iterations.
+
+This smoothing step is applicable to continuous feature representations (i.e., CLIP and LLaVA features) where local coherence is desirable. For discrete representations such as SAM instance masks, the multi-view voting in Eq.~\ref{eq:feature_fusion} already provides sufficient consistency, and smoothing is not applied to avoid blurring instance boundaries.
+
+
+% =================================================================
+%  3.4  Task-Specific Inference
+% =================================================================
+\subsection{Task-Specific Inference}
+\label{sec:inference}
+
+Once the feature mesh is constructed, it can support various 3D scene understanding tasks depending on the lifted feature type. We describe the inference protocol for each task below.
+
+
+% -----------------------------------------------------------------
+%  3.4.1  Open-Vocabulary Querying
+% -----------------------------------------------------------------
+\subsubsection{Open-Vocabulary Querying}
+\label{sec:ovq}
+
+Given the feature mesh with per-vertex CLIP features, we support 3D semantic segmentation from any given text queries. Specifically, we apply an inverse principal feature compression transformation---using the projection matrix~$\mathbf{P}$ saved during compression (Sec.~\ref{sec:clip_lifting})---to reconstruct each per-vertex feature $\mathbf{f}_v$ from $\mathbb{R}^d$ back to $\mathbb{R}^C$, recovering full-dimensional CLIP features for open-vocabulary querying. Following the common practice~\cite{lerf, langsplat}, the relevancy score between a decoded 3D feature $\mathbf{f}_\text{3D}$ and the query is formulated as
+\begin{equation}
+  S(v) = \min_j
+    \frac{\exp(\mathbf{f}_v \cdot \mathbf{f}_\text{text})}
+         {\exp(\mathbf{f}_v \cdot \mathbf{f}_\text{text})
+          + \exp(\mathbf{f}_v \cdot \mathbf{f}_\text{canon}^j)},
+\label{eq:relevancy}
+\end{equation}
+where $\{\mathbf{f}_\text{canon}^j\}$ are CLIP embeddings of a set of predefined canonical phrases (i.e., ``object'', ``things'', ``stuff'', ``texture''). The final 3D mesh segmentation mask $M$ is obtained by retaining only those vertices whose scores exceed a predefined threshold:
+\begin{equation}
+  M = \mathbf{1}\big[\,S(v) \ge \tau\,\big],
+\label{eq:mask}
+\end{equation}
+where $S(v)$ is the relevancy score of vertex~$v$, $\tau$ is the threshold, and $\mathbf{1}[\cdot]$ is the indicator function.
+
+
+% -----------------------------------------------------------------
+%  3.4.2  Instance Segmentation
+% -----------------------------------------------------------------
+\subsubsection{Instance Segmentation}
+\label{sec:instance_seg}
+
+Given the feature mesh with per-vertex soft instance votes $\mathbf{f}_v \in [0,1]^K$ obtained from SAM feature lifting (Sec.~\ref{sec:sam_lifting}), we recover the dominant instance assignment for each vertex via argmax:
+\begin{equation}
+  \text{ID}(v) = \operatorname*{argmax}_{k} \; f_v^k,
+\label{eq:argmax}
+\end{equation}
+where $f_v^k$ is the $k$-th component of~$\mathbf{f}_v$, representing the accumulated vote for instance~$k$. This assigns each vertex a single instance label, producing a 3D instance segmentation of the mesh. The argmax operation effectively selects the consensus identity across views, suppressing occasional 2D tracking errors from any single frame.
+
+
+% -----------------------------------------------------------------
+%  3.4.3  3D Visual Question Answering
+% -----------------------------------------------------------------
+\subsubsection{3D Visual Question Answering}
+\label{sec:vqa}
+
+Given the feature mesh with per-vertex direction features $\tilde{\mathbf{d}}_v$ and norm scalars $n_v$ from LLaVA feature lifting (Sec.~\ref{sec:llava_lifting}), we perform 3D~VQA through three stages: feature decoding, informative region selection, and answer generation.
+
+\paragraph{Feature Decoding.}
+We first reconstruct the full-dimensional patch features by applying the inverse PCA transformation and restoring the magnitude:
+\begin{equation}
+  \hat{\mathbf{h}}_v
+    = n_v \cdot \mathbf{P}_l \, \tilde{\mathbf{d}}_v,
+\label{eq:llava_decode}
+\end{equation}
+where $\mathbf{P}_l$ is the projection matrix from Eq.~\ref{eq:llava_pca}. The decoded features $\hat{\mathbf{h}}_v$ approximate the original LLaVA patch representations and can be directly consumed by the language model.
+
+\paragraph{Entropy-Based Region Selection.}
+To identify the most informative spatial context for answering a given question, we render the decoded mesh features from a set of candidate viewpoints to obtain pseudo feature maps. For each candidate view, we compute the entropy of the rendered feature distribution as an informativeness measure. Views exhibiting high information content are selected as the spatial context, providing the language model with the most relevant 3D-grounded visual evidence.
+
+\paragraph{Answer Generation.}
+The selected pseudo patch features are fed into the frozen LLaVA decoder along with the input question. The language model generates a natural-language answer conditioned on both the question and the 3D-grounded visual features, completing the VQA pipeline.
