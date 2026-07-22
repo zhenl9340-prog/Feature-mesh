@@ -177,6 +177,55 @@ def collect_image_paths(
         print(f"Using all images in image folder: {len(all_img_paths)}")
         return all_img_paths
 
+    if image_source == "exclude_test":
+        all_img_paths = list_all_images(image_folder)
+        test_list_path = os.path.join(dataset_path, "test_list.txt")
+        if os.path.exists(test_list_path):
+            with open(test_list_path, "r") as f:
+                test_stems = {
+                    os.path.splitext(line.strip())[0]
+                    for line in f
+                    if line.strip()
+                }
+            before = len(all_img_paths)
+            all_img_paths = [
+                p for p in all_img_paths
+                if os.path.splitext(os.path.basename(p))[0] not in test_stems
+            ]
+            print(
+                f"Excluded {before - len(all_img_paths)} test images "
+                f"({len(test_stems)} in test_list.txt), "
+                f"using {len(all_img_paths)} images"
+            )
+        else:
+            print(f"Warning: test_list.txt not found at {test_list_path}, using all images")
+        return all_img_paths
+
+    if image_source == "prioritize_test":
+        all_img_paths = list_all_images(image_folder)
+        test_list_path = os.path.join(dataset_path, "test_list.txt")
+        test_stems = set()
+        if os.path.exists(test_list_path):
+            with open(test_list_path, "r") as f:
+                test_stems = {
+                    os.path.splitext(line.strip())[0]
+                    for line in f
+                    if line.strip()
+                }
+        test_paths = [
+            p for p in all_img_paths
+            if os.path.splitext(os.path.basename(p))[0] in test_stems
+        ]
+        non_test_paths = [
+            p for p in all_img_paths
+            if os.path.splitext(os.path.basename(p))[0] not in test_stems
+        ]
+        print(
+            f"prioritize_test: {len(test_paths)} test + "
+            f"{len(non_test_paths)} non-test = {len(all_img_paths)} total"
+        )
+        return test_paths + non_test_paths
+
     if not os.path.exists(image_folder):
         raise ValueError(f"Images folder not found: {image_folder}")
 
@@ -296,9 +345,39 @@ def process_single_dataset(
         image_dir_name=image_dir_name,
         image_source=image_source,
     )
-    if max_frames is not None and max_frames > 0:
-        all_img_paths = all_img_paths[:max_frames]
-        print(f"Limited to first {len(all_img_paths)} images by --max_frames")
+    if max_frames is not None and max_frames > 0 and len(all_img_paths) > max_frames:
+        original_count = len(all_img_paths)
+        if image_source == "prioritize_test":
+            test_list_path = os.path.join(dataset_path, "test_list.txt")
+            test_stems = set()
+            if os.path.exists(test_list_path):
+                with open(test_list_path, "r") as f:
+                    test_stems = {
+                        os.path.splitext(line.strip())[0]
+                        for line in f if line.strip()
+                    }
+            test_paths = [
+                p for p in all_img_paths
+                if os.path.splitext(os.path.basename(p))[0] in test_stems
+            ]
+            non_test_paths = [
+                p for p in all_img_paths
+                if os.path.splitext(os.path.basename(p))[0] not in test_stems
+            ]
+            n_sample = max(max_frames - len(test_paths), 1)
+            if len(non_test_paths) > n_sample:
+                idx = np.linspace(0, len(non_test_paths) - 1, n_sample, dtype=int)
+                non_test_paths = [non_test_paths[i] for i in idx]
+            all_img_paths = sorted(test_paths + non_test_paths, key=natural_sort_key)
+            print(
+                f"prioritize_test: kept {len(test_paths)} test + "
+                f"sampled {len(non_test_paths)} non-test = "
+                f"{len(all_img_paths)} from {original_count}"
+            )
+        else:
+            indices = np.linspace(0, original_count - 1, max_frames, dtype=int)
+            all_img_paths = [all_img_paths[i] for i in indices]
+            print(f"Uniformly sampled {len(all_img_paths)} images from {original_count} by --max_frames")
 
     if not all_img_paths:
         print("No images found. Skipping.")
@@ -462,7 +541,7 @@ def main():
     )
     parser.add_argument(
         "--image_source",
-        choices=["all", "lists"],
+        choices=["all", "lists", "exclude_test", "prioritize_test"],
         default="all",
         help="Use all images in the image directory, or read train_list/test_list.",
     )

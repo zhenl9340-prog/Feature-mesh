@@ -5,10 +5,10 @@ PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PYTHONPATH="${PYTHONPATH}:${PROJECT_ROOT}"
 cd "$PROJECT_ROOT"
 
-# BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/lerf_ovs}"
-# DATASET_NAMES=("figurines" "ramen" "teatime" "waldo_kitchen")
-BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/ours}"
-DATASET_NAMES=(${DATASET_NAMES:-desktop})
+BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/lerf_ovs}"
+DATASET_NAMES=("figurines" "ramen" "teatime" "waldo_kitchen")
+# BASE_OUTPUT_DIR="${BASE_OUTPUT_DIR:-$PROJECT_ROOT/data/ours}"
+# DATASET_NAMES=(${DATASET_NAMES:-desktop})
 
 # BASE_OUTPUT_DIR="$HOME/Lingzhen/vggt/data/3D_OVS"
 # DATASET_NAMES=("bed" "bench" "lawn" "table" "office_desk")
@@ -110,7 +110,8 @@ done
 # ==================================================================
 declare -A ENCODE_TIMES
 declare -A PROJECT_TIMES
-declare -A MESH_TIMES
+declare -A TSDF_TIMES
+declare -A FEAT_FUS_TIMES
 declare -A SMOOTH_TIMES
 
 for folder_name in "${DATASET_NAMES[@]}"; do
@@ -141,11 +142,16 @@ for folder_name in "${DATASET_NAMES[@]}"; do
 
     # ============ [5/6] Extract Mesh ============
     echo "[5/6] Extracting mesh (feature mode)..."
-    start_extract=$(get_now)
     python extract_mesh_mode.py --dataset_path "$dataset_path" --mode feature --n_components "$n_components"
-    end_extract=$(get_now)
-    dur_extract=$(calc_duration "$start_extract" "$end_extract")
-    MESH_TIMES[$folder_name]=$dur_extract
+
+    mesh_time_json="${dataset_path}/mesh/extract_mesh_time.json"
+    if [ -f "$mesh_time_json" ]; then
+        TSDF_TIMES[$folder_name]=$(python3 -c "import json; d=json.load(open('$mesh_time_json')); print(f\"{d['tsdf_fusion_time']:.3f}\")")
+        FEAT_FUS_TIMES[$folder_name]=$(python3 -c "import json; d=json.load(open('$mesh_time_json')); print(f\"{d['feature_fusion_time']:.3f}\")")
+    else
+        TSDF_TIMES[$folder_name]="N/A"
+        FEAT_FUS_TIMES[$folder_name]="N/A"
+    fi
 
     # ============ [6/6] Smooth Mesh Feature ============
     smooth_cfg="${SMOOTH_PARAMS[$folder_name]}"
@@ -178,21 +184,22 @@ done
 # 汇总每个场景的时间
 # ==================================================================
 for folder_name in "${DATASET_NAMES[@]}"; do
-    t1="${INF_TIMES[$folder_name]}"
-    t2="${CLIP_TIMES[$folder_name]}"
-    t3="${ENCODE_TIMES[$folder_name]}"
-    t4="${PROJECT_TIMES[$folder_name]}"
-    t5="${MESH_TIMES[$folder_name]}"
-    t6="${SMOOTH_TIMES[$folder_name]}"
+    t_inf="${INF_TIMES[$folder_name]}"
+    t_tsdf="${TSDF_TIMES[$folder_name]}"
+    t_clip="${CLIP_TIMES[$folder_name]}"
+    # PCA compression = PCA encode + feature projection
+    t_pca=$(awk "BEGIN {printf \"%.3f\", ${ENCODE_TIMES[$folder_name]} + ${PROJECT_TIMES[$folder_name]}}")
+    t_feat="${FEAT_FUS_TIMES[$folder_name]}"
+    t_smooth="${SMOOTH_TIMES[$folder_name]}"
 
     # 计算总时间
-    if [[ "$t1" != "N/A" && "$t2" != "N/A" ]]; then
-        t_tot=$(awk "BEGIN {printf \"%.3f\", $t1 + $t2 + $t3 + $t4 + $t5 + $t6}")
+    if [[ "$t_inf" != "N/A" && "$t_clip" != "N/A" && "$t_tsdf" != "N/A" && "$t_feat" != "N/A" ]]; then
+        t_tot=$(awk "BEGIN {printf \"%.3f\", $t_inf + $t_tsdf + $t_clip + $t_pca + $t_feat + $t_smooth}")
     else
         t_tot="N/A"
     fi
 
-    TIME_LOGS[$folder_name]="$t1,$t2,$t3,$t4,$t5,$t6,$t_tot"
+    TIME_LOGS[$folder_name]="$t_inf,$t_tsdf,$t_clip,$t_pca,$t_feat,$t_smooth,$t_tot"
 done
 
 # ==================================================================
@@ -216,41 +223,42 @@ done
     done
     echo ""
     echo "Execution Time (seconds)"
-    echo "---------------------------------------------------------------------------------------------------------------------------"
+    echo "------------------------------------------------------------------------------------------------------------------------------"
     printf "%-20s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s\n" \
-        "Dataset" "Inference" "CLIP Feat" "Encode" "Project" "Mesh" "Smooth" "TOTAL"
-    echo "---------------------------------------------------------------------------------------------------------------------------"
+        "Dataset" "VGGT Infer" "TSDF Fus" "CLIP Feat" "PCA Comp" "Feat Fus" "Smooth" "TOTAL"
+    echo "------------------------------------------------------------------------------------------------------------------------------"
 
     sum_t1=0; sum_t2=0; sum_t3=0; sum_t4=0; sum_t5=0; sum_t6=0; sum_tot=0
     num_datasets=${#DATASET_NAMES[@]}
 
     for folder_name in "${DATASET_NAMES[@]}"; do
-        IFS=',' read -r t1 t2 t3 t4 t5 t6 t_tot <<< "${TIME_LOGS[$folder_name]}"
+        IFS=',' read -r t_inf t_tsdf t_clip t_pca t_feat t_smooth t_tot <<< "${TIME_LOGS[$folder_name]}"
 
         # 显示时标注 skip
         smooth_cfg="${SMOOTH_PARAMS[$folder_name]}"
         if [ "$smooth_cfg" = "skip" ] || [ -z "$smooth_cfg" ]; then
-            t6_display="skip"
+            t_smooth_display="skip"
         else
-            t6_display="$t6"
+            t_smooth_display="$t_smooth"
         fi
 
         printf "%-20s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s\n" \
-            "$folder_name" "$t1" "$t2" "$t3" "$t4" "$t5" "$t6_display" "$t_tot"
+            "$folder_name" "$t_inf" "$t_tsdf" "$t_clip" "$t_pca" "$t_feat" "$t_smooth_display" "$t_tot"
 
-        [[ "$t1" == "N/A" ]] && t1=0
-        [[ "$t2" == "N/A" ]] && t2=0
+        [[ "$t_inf" == "N/A" ]] && t_inf=0
+        [[ "$t_tsdf" == "N/A" ]] && t_tsdf=0
+        [[ "$t_clip" == "N/A" ]] && t_clip=0
         [[ "$t_tot" == "N/A" ]] && t_tot=0
-        sum_t1=$(awk "BEGIN {print $sum_t1 + $t1}")
-        sum_t2=$(awk "BEGIN {print $sum_t2 + $t2}")
-        sum_t3=$(awk "BEGIN {print $sum_t3 + $t3}")
-        sum_t4=$(awk "BEGIN {print $sum_t4 + $t4}")
-        sum_t5=$(awk "BEGIN {print $sum_t5 + $t5}")
-        sum_t6=$(awk "BEGIN {print $sum_t6 + $t6}")
+        sum_t1=$(awk "BEGIN {print $sum_t1 + $t_inf}")
+        sum_t2=$(awk "BEGIN {print $sum_t2 + $t_tsdf}")
+        sum_t3=$(awk "BEGIN {print $sum_t3 + $t_clip}")
+        sum_t4=$(awk "BEGIN {print $sum_t4 + $t_pca}")
+        sum_t5=$(awk "BEGIN {print $sum_t5 + $t_feat}")
+        sum_t6=$(awk "BEGIN {print $sum_t6 + $t_smooth}")
         sum_tot=$(awk "BEGIN {print $sum_tot + $t_tot}")
     done
 
-    echo "---------------------------------------------------------------------------------------------------------------------------"
+    echo "------------------------------------------------------------------------------------------------------------------------------"
 
     if [ "$num_datasets" -gt 0 ]; then
         avg_t1=$(awk "BEGIN {printf \"%.3f\", $sum_t1 / $num_datasets}")
@@ -267,7 +275,7 @@ done
 
     printf "%-20s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s\n" \
         "AVERAGE" "$avg_t1" "$avg_t2" "$avg_t3" "$avg_t4" "$avg_t5" "$avg_t6" "$avg_tot"
-    echo "---------------------------------------------------------------------------------------------------------------------------"
+    echo "------------------------------------------------------------------------------------------------------------------------------"
 
     echo ""
     echo "Batch overhead:"

@@ -245,19 +245,23 @@ where $f_v^k$ is the $k$-th component of~$\mathbf{f}_v$, representing the accumu
 \subsubsection{3D Visual Question Answering}
 \label{sec:vqa}
 
-Given the feature mesh with per-vertex direction features $\tilde{\mathbf{d}}_v$ and norm scalars $n_v$ from LLaVA feature lifting (Sec.~\ref{sec:llava_lifting}), we perform 3D~VQA through three stages: feature decoding, informative region selection, and answer generation.
+Given the feature mesh with per-vertex direction features $\tilde{\mathbf{d}}_v$ and norm scalars $n_v$ from LLaVA feature lifting (Sec.~\ref{sec:llava_lifting}), we perform 3D~VQA through three stages: feature decoding, informative vertex selection, and answer generation.
 
 \paragraph{Feature Decoding.}
-We first reconstruct the full-dimensional patch features by applying the inverse PCA transformation and restoring the magnitude:
+We first reconstruct the full-dimensional patch features by applying the inverse PCA transformation, re-normalising the decoded vector to unit length, and restoring the original magnitude:
 \begin{equation}
-  \hat{\mathbf{h}}_v
-    = n_v \cdot \mathbf{P}_l \, \tilde{\mathbf{d}}_v,
+  \hat{\mathbf{h}}_v = n_v \cdot \frac{\mathbf{P}_l \, \tilde{\mathbf{d}}_v}{\lVert \mathbf{P}_l \, \tilde{\mathbf{d}}_v \rVert},
 \label{eq:llava_decode}
 \end{equation}
-where $\mathbf{P}_l$ is the projection matrix from Eq.~\ref{eq:llava_pca}. The decoded features $\hat{\mathbf{h}}_v$ approximate the original LLaVA patch representations and can be directly consumed by the language model.
+where $\mathbf{P}_l$ is the projection matrix from Eq.~\ref{eq:llava_pca}. The re-normalisation ensures that the reconstructed feature $\hat{\mathbf{h}}_v$ has magnitude exactly $n_v$, faithfully recovering the original LLaVA patch representation regardless of any norm distortion introduced by the low-rank PCA approximation.
 
-\paragraph{Entropy-Based Region Selection.}
-To identify the most informative spatial context for answering a given question, we render the decoded mesh features from a set of candidate viewpoints to obtain pseudo feature maps. For each candidate view, we compute the entropy of the rendered feature distribution as an informativeness measure. Views exhibiting high information content are selected as the spatial context, providing the language model with the most relevant 3D-grounded visual evidence.
+\paragraph{Entropy-Based Vertex Selection.}
+To identify the most informative spatial context for answering a given question, we compute a per-vertex informativeness score directly on the decoded features. For each vertex $v$, we convert $\hat{\mathbf{h}}_v$ into a probability distribution via a softmax over the feature dimension and measure its Shannon entropy:
+\begin{equation}
+  p_v^{(i)} = \frac{\exp(\hat{h}_v^{(i)})}{\sum_j \exp(\hat{h}_v^{(j)})}, \qquad E_v = -\sum_{i} p_v^{(i)} \log p_v^{(i)}.
+\label{eq:vertex_entropy}
+\end{equation}
+Vertices with higher entropy carry richer, more uniformly distributed semantic information and are therefore more informative for downstream reasoning. We select the top-$K$ vertices ranked by $E_v$ and reshape them into $B$ pseudo image-patch blocks of spatial size $s \times s$ ($K = B \cdot s^2$), which serve as surrogate visual tokens for the language model.
 
 \paragraph{Answer Generation.}
-The selected pseudo patch features are fed into the frozen LLaVA decoder along with the input question. The language model generates a natural-language answer conditioned on both the question and the 3D-grounded visual features, completing the VQA pipeline.
+When the decoded feature dimension differs from the language model's hidden size, the pseudo patch blocks are first projected through the frozen LLaVA vision--language projector to align with the text embedding space. The resulting tokens are then fed into the frozen LLaVA decoder together with the tokenised input question. The language model generates a natural-language answer conditioned on both the question and the 3D-grounded visual features, completing the VQA pipeline.

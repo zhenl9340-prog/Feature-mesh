@@ -11,6 +11,7 @@ from typing import List
 from tqdm import tqdm
 import open3d as o3d
 import trimesh
+import json
 
 
 class UnboundedTSDFFuser:
@@ -259,8 +260,12 @@ class UnboundedTSDFFuser:
         print(f"[Fuser] Voxel size: {voxel_size:.4f}, Resolution: {N}")
         print(f"[Fuser] SDF truncation multiplier: {self.sdf_trunc_multiplier:g}")
 
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+        t_tsdf_start = time.time()
+
         sdf_function = lambda x: self.compute_unbounded_tsdf(x, inv_contraction, voxel_size,num_channels=0, return_attributes=False)
-        
+
         R = 1.9
         print(f"[Fuser] Using fixed bounding box radius R = {R}")
         
@@ -274,11 +279,18 @@ class UnboundedTSDFFuser:
             inv_contraction=inv_contraction,
         )
 
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+        tsdf_time = time.time() - t_tsdf_start
+        print(f"✅ TSDF fusion (geometry) completed in: {tsdf_time:.4f} seconds")
+
         print("[Fuser] Texturing mesh...")
-        # coloring the mesh
         torch.cuda.empty_cache()
 
-        
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+        t_feat_start = time.time()
+
         # 1. Create a new Open3D TriangleMesh object
         mesh = o3d.geometry.TriangleMesh()
 
@@ -346,7 +358,12 @@ class UnboundedTSDFFuser:
                 print("[Visual] High-dim features detected. Mesh will be white in viewer.")
 
 
-        return attributes_np, final_trimesh
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+        feat_fusion_time = time.time() - t_feat_start
+        print(f"✅ Feature fusion completed in: {feat_fusion_time:.4f} seconds")
+
+        return attributes_np, final_trimesh, tsdf_time, feat_fusion_time
 
 def load_train_stems(data_root):
     """
@@ -641,7 +658,7 @@ def main():
     )
     # import ipdb; ipdb.set_trace()
     print("Extracting mesh...")
-    fused_attributes, mesh = fuser.extract_mesh(resolution=512)
+    fused_attributes, mesh, tsdf_time, feat_fusion_time = fuser.extract_mesh(resolution=512)
 
     if device == "cuda":
         torch.cuda.synchronize()
@@ -653,6 +670,15 @@ def main():
     # output_dir = f"{data_root}/mesh_auto"
     if not os.path.exists(output_dir):
         os.makedirs(output_dir, exist_ok=True)
+
+    time_json = os.path.join(output_dir, "extract_mesh_time.json")
+    with open(time_json, 'w') as f:
+        json.dump({
+            "tsdf_fusion_time": round(tsdf_time, 4),
+            "feature_fusion_time": round(feat_fusion_time, 4),
+            "total_fusion_time": round(fusion_time, 4)
+        }, f, indent=2)
+    print(f"Saved timing to {time_json}")
 
     trunc_suffix = ""
     if abs(args.sdf_trunc_multiplier - 15.0) > 1e-6:
